@@ -76,10 +76,14 @@ class KaraokePlaybackService : Service() {
 
         observerJob = scope.launch {
             var lastNotificationUpdateMs = 0L
+            var lastSessionUpdateMs = 0L
             var lastIsPlaying: Boolean? = null
             audioEngine.state.collect { st ->
-                updateMediaSessionState(st.isPlaying, st.positionMs, st.durationMs, st.playbackSpeed, st.trackTitle, st.trackArtist)
                 val now = System.currentTimeMillis()
+                if (lastIsPlaying != st.isPlaying || now - lastSessionUpdateMs >= 450L) {
+                    lastSessionUpdateMs = now
+                    updateMediaSessionState(st.isPlaying, st.positionMs, st.durationMs, st.playbackSpeed, st.trackTitle, st.trackArtist)
+                }
                 if (lastIsPlaying != st.isPlaying || now - lastNotificationUpdateMs > 1000L) {
                     lastIsPlaying = st.isPlaying
                     lastNotificationUpdateMs = now
@@ -87,7 +91,9 @@ class KaraokePlaybackService : Service() {
                     val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
                     } else 0
-                    ServiceCompat.startForeground(this@KaraokePlaybackService, NotificationChannels.NOTIF_ID_PLAYBACK, notif, fgsType)
+                    runCatching {
+                        ServiceCompat.startForeground(this@KaraokePlaybackService, NotificationChannels.NOTIF_ID_PLAYBACK, notif, fgsType)
+                    }
                 }
             }
         }
@@ -180,7 +186,7 @@ class KaraokePlaybackService : Service() {
         }
 
         return builder
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification_music)
             .setContentTitle(title.ifBlank { "Karaoke Studio Pro" })
             .setContentText(artist.ifBlank { if (isPlaying) "Reproduciendo pista" else "En pausa" })
             .setContentIntent(openAppIntent)

@@ -23,9 +23,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.RandomAccessFile
+import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -44,12 +46,14 @@ data class AudioEngineState(
     val hasVoiceLoaded: Boolean = false,
     val trackTitle: String = "",
     val trackArtist: String = "",
-    val isDucked: Boolean = false
+    val isDucked: Boolean = false,
+    val lastError: String? = null
 )
 
 class StudioAudioEngine(private val context: Context) : AudioClock {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var playJob: Job? = null
+    @Volatile private var playbackGeneration: Long = 0L
 
     private val _state = MutableStateFlow(AudioEngineState())
     val state: StateFlow<AudioEngineState> = _state.asStateFlow()
@@ -116,6 +120,12 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
         }
     }
 
+    fun clearError() {
+        if (_state.value.lastError != null) {
+            _state.value = _state.value.copy(lastError = null)
+        }
+    }
+
     fun loadTracks(
         musicPcm: File?,
         voiceWav: File?,
@@ -126,7 +136,7 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
     ) {
         val wasPlaying = _state.value.isPlaying
         pause(abandonFocus = false)
-        musicPcmFile = musicPcm?.takeIf { it.exists() && it.length() > 0 }
+        musicPcmFile = musicPcm?.takeIf { it.exists() && it.length() >= AudioDecoder.BYTES_PER_FRAME }
         voiceWavFile = voiceWav?.takeIf { it.exists() && it.length() > 44 }
 
         musicTotalFrames = musicPcmFile?.let { it.length() / AudioDecoder.BYTES_PER_FRAME } ?: 0L
@@ -136,9 +146,11 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
         val voiceDur = (voiceTotalFrames * 1000L) / AudioDecoder.TARGET_SAMPLE_RATE
         val totalDur = max(musicDur, voiceDur)
 
-        trimStartMs = trimStart.coerceIn(0L, totalDur)
+        trimStartMs = if (totalDur > 200L) trimStart.coerceIn(0L, totalDur - 200L) else 0L
         trimEndMs = if (trimEnd in (trimStartMs + 200L)..totalDur) trimEnd else totalDur
         currentFrame = ((trimStartMs * AudioDecoder.TARGET_SAMPLE_RATE) / 1000L).coerceAtLeast(0L)
+        clockAnchorPosMs = trimStartMs
+        clockAnchorNanoTime = 0L
 
         _state.value = _state.value.copy(
             durationMs = totalDur,
@@ -148,7 +160,8 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
             trackTitle = title,
             trackArtist = artist,
             musicMeter = 0f,
-            voiceMeter = 0f
+            voiceMeter = 0f,
+            lastError = null
         )
         if (wasPlaying && totalDur > 0) play()
     }
@@ -159,7 +172,12 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
 
     fun updateTrimRange(startMs: Long, endMs: Long) {
         val dur = _state.value.durationMs
-        trimStartMs = startMs.coerceIn(0L, dur)
+        if (dur <= 200L) {
+            trimStartMs = 0L
+            trimEndMs = dur
+            return
+        }
+        trimStartMs = startMs.coerceIn(0L, dur - 200L)
         trimEndMs = if (endMs > trimStartMs + 200L) endMs.coerceAtMost(dur) else dur
     }
 
@@ -239,9 +257,18 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
 
     override fun play() {
         if (_state.value.isPlaying) return
-        if (musicPcmFile == null && voiceWavFile == null) return
-        if (_state.value.durationMs <= 0L) return
-        if (!requestAudioFocus()) return
+        if (musicPcmFile == null && voiceWavFile == null) {
+            _state.value = _state.value.copy(lastError = "Aún no hay una pista de audio decodificada lista para reproducir")
+            return
+        }
+        if (_state.value.durationMs <= 0L) {
+            _state.value = _state.value.copy(lastError = "La pista de audio tiene duración 0 ms")
+            return
+        }
+        if (!requestAudioFocus()) {
+            _state.value = _state.value.copy(lastError = "El sistema denegó el foco de audio")
+            return
+        }
         playInternal()
     }
 
@@ -249,18 +276,22 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
         if (_state.value.isPlaying) return
         val activeStartMs = fragmentStartMs ?: trimStartMs
         val activeEndMs = fragmentEndMs ?: trimEndMs
-        if (activeEndMs > 0L && currentFrame * 1000L / AudioDecoder.TARGET_SAMPLE_RATE >= activeEndMs) {
-            currentFrame = (activeStartMs * AudioDecoder.TARGET_SAMPLE_RATE) / 1000L
+        val startLimitMs = activeStartMs.coerceAtLeast(0L)
+        val currentMs = (currentFrame * 1000L) / AudioDecoder.TARGET_SAMPLE_RATE
+        if (activeEndMs > startLimitMs && currentMs >= activeEndMs - 20L) {
+            currentFrame = (startLimitMs * AudioDecoder.TARGET_SAMPLE_RATE) / 1000L
         }
         clockAnchorPosMs = (currentFrame * 1000L) / AudioDecoder.TARGET_SAMPLE_RATE
         clockAnchorNanoTime = System.nanoTime()
         registerBecomingNoisyReceiver()
-        _state.value = _state.value.copy(isPlaying = true)
+        _state.value = _state.value.copy(isPlaying = true, lastError = null)
         runCatching { KaraokePlaybackService.startOrUpdate(context) }
 
+        val gen = ++playbackGeneration
+        playJob?.cancel()
         playJob = scope.launch {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-            runPlaybackLoop()
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
+            runPlaybackLoop(gen)
         }
     }
 
@@ -269,6 +300,7 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
     }
 
     fun pause(abandonFocus: Boolean = true) {
+        playbackGeneration++
         clockAnchorPosMs = currentPositionMs()
         clockAnchorNanoTime = 0L
         _state.value = _state.value.copy(isPlaying = false, musicMeter = 0f, voiceMeter = 0f)
@@ -293,32 +325,36 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
 
     private fun requestAudioFocus(): Boolean {
         val am = audioManager ?: return true
-        val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                .build()
-            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(attrs)
-                .setAcceptsDelayedFocusGain(true)
-                .setOnAudioFocusChangeListener(focusChangeListener)
-                .build()
-            focusRequest = req
-            am.requestAudioFocus(req)
-        } else {
-            @Suppress("DEPRECATION")
-            am.requestAudioFocus(focusChangeListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
-        }
-        return res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        return runCatching {
+            val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(true)
+                    .setOnAudioFocusChangeListener(focusChangeListener)
+                    .build()
+                focusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(focusChangeListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+            }
+            res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED || res == AudioManager.AUDIOFOCUS_REQUEST_DELAYED
+        }.getOrDefault(true)
     }
 
     private fun abandonAudioFocus() {
         val am = audioManager ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            focusRequest?.let { am.abandonAudioFocusRequest(it) }
-        } else {
-            @Suppress("DEPRECATION")
-            am.abandonAudioFocus(focusChangeListener)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(focusChangeListener)
+            }
         }
     }
 
@@ -341,32 +377,30 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
         noisyReceiverRegistered = false
     }
 
-    private fun runPlaybackLoop() {
+    private fun applyTrackSpeed(track: AudioTrack, targetSpeed: Float) {
+        runCatching {
+            val params = track.playbackParams
+            params.speed = targetSpeed.coerceIn(0.5f, 1.75f)
+            track.playbackParams = params
+        }.onFailure {
+            runCatching {
+                track.playbackRate = (AudioDecoder.TARGET_SAMPLE_RATE * targetSpeed).toInt()
+            }
+        }
+    }
+
+    private suspend fun runPlaybackLoop(generation: Long) {
         val sampleRate = AudioDecoder.TARGET_SAMPLE_RATE
-        val minBuf = AudioTrack.getMinBufferSize(
+        val rawMinBuf = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_STEREO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(8192)
+        )
+        val minBuf = if (rawMinBuf > 0) rawMinBuf else 16384
         val framesPerChunk = 1024
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                    .build()
-            )
-            .setBufferSizeInBytes(minBuf * 2)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
+        val bufferBytes = max(minBuf * 2, framesPerChunk * AudioDecoder.BYTES_PER_FRAME * 4)
 
+        var track: AudioTrack? = null
         var musicRaf: RandomAccessFile? = null
         var voiceRaf: RandomAccessFile? = null
         val musicBytes = ByteArray(framesPerChunk * 4)
@@ -375,18 +409,43 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
         val outShorts = ShortArray(framesPerChunk * 2)
 
         try {
+            track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                        .build()
+                )
+                .setBufferSizeInBytes(bufferBytes)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+
+            if (track.state != AudioTrack.STATE_INITIALIZED) {
+                throw IllegalStateException("AudioTrack no pudo inicializarse en este dispositivo")
+            }
+
             musicRaf = musicPcmFile?.let { RandomAccessFile(it, "r") }
             voiceRaf = voiceWavFile?.let { RandomAccessFile(it, "r") }
             dsp.reset()
             track.play()
+
             var lastSpeed = speed
-            track.playbackRate = (sampleRate * lastSpeed).toInt()
+            if (abs(lastSpeed - 1.0f) > 0.01f) {
+                applyTrackSpeed(track, lastSpeed)
+            }
 
             var frameCursor = currentFrame
             var totalFramesWritten = 0L
             var baseFrameAtStart = frameCursor
 
-            while (playJob?.isActive == true && _state.value.isPlaying) {
+            while (coroutineContext.isActive && generation == playbackGeneration && _state.value.isPlaying) {
                 val seekTo = seekRequestedFrame
                 if (seekTo != null) {
                     seekRequestedFrame = null
@@ -401,7 +460,7 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
 
                 if (abs(speed - lastSpeed) > 0.01f) {
                     lastSpeed = speed
-                    track.playbackRate = (sampleRate * lastSpeed).toInt()
+                    applyTrackSpeed(track, lastSpeed)
                 }
 
                 val activeStartMs = fragmentStartMs ?: trimStartMs
@@ -431,7 +490,6 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
                     musicRaf.read(musicBytes).coerceAtLeast(0)
                 } else 0
 
-                // Clean aligned voice read
                 val mix = mixerConfig
                 val voiceOffsetFrames = (mix.voiceOffsetMs * sampleRate) / 1000L
                 val vStart = frameCursor - voiceOffsetFrames
@@ -498,7 +556,9 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
                 }
 
                 val writtenShorts = track.write(outShorts, 0, outShorts.size, AudioTrack.WRITE_BLOCKING)
-                if (writtenShorts < 0) break
+                if (writtenShorts < 0) {
+                    throw IllegalStateException("AudioTrack.write devolvió error ($writtenShorts)")
+                }
 
                 frameCursor += framesPerChunk
                 totalFramesWritten += framesPerChunk
@@ -520,7 +580,7 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
                 )
             }
 
-            if (playJob?.isActive == true && _state.value.isPlaying) {
+            if (coroutineContext.isActive && generation == playbackGeneration && _state.value.isPlaying) {
                 val resetMs = fragmentStartMs ?: trimStartMs
                 val startFrame = (resetMs * sampleRate) / 1000L
                 currentFrame = startFrame
@@ -536,12 +596,20 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
                 unregisterBecomingNoisyReceiver()
                 abandonAudioFocus()
             }
-        } catch (_: Exception) {
-            _state.value = _state.value.copy(isPlaying = false, musicMeter = 0f, voiceMeter = 0f)
-            unregisterBecomingNoisyReceiver()
+        } catch (e: Exception) {
+            if (generation == playbackGeneration) {
+                _state.value = _state.value.copy(
+                    isPlaying = false,
+                    musicMeter = 0f,
+                    voiceMeter = 0f,
+                    lastError = e.message ?: "Error al reproducir audio"
+                )
+                unregisterBecomingNoisyReceiver()
+                abandonAudioFocus()
+            }
         } finally {
-            runCatching { track.stop() }
-            runCatching { track.release() }
+            runCatching { track?.stop() }
+            runCatching { track?.release() }
             runCatching { musicRaf?.close() }
             runCatching { voiceRaf?.close() }
         }

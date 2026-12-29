@@ -350,6 +350,13 @@ private fun AudioWaveformTab(
                     )
 
                     // Transport Controls
+                    if (uiState.isDecodingAudio) {
+                        Text(
+                            text = "Preparando audio para reproducción instantánea...",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StudioAmber
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -357,6 +364,7 @@ private fun AudioWaveformTab(
                     ) {
                         IconButton(
                             onClick = { viewModel.seekRelative(-5000L) },
+                            enabled = !uiState.isDecodingAudio && audioState.durationMs > 0L,
                             modifier = Modifier.testTag("audio_rewind_btn")
                         ) {
                             Icon(Icons.Default.Replay5, contentDescription = "Retroceder 5 segundos")
@@ -366,6 +374,7 @@ private fun AudioWaveformTab(
                                 if (audioState.isPlaying) viewModel.audioEngine.pause()
                                 else viewModel.audioEngine.play()
                             },
+                            enabled = !uiState.isDecodingAudio && (audioState.hasMusicLoaded || audioState.hasVoiceLoaded),
                             colors = IconButtonDefaults.filledIconButtonColors(containerColor = ElectricBlue),
                             modifier = Modifier.size(56.dp).testTag("audio_play_pause_btn")
                         ) {

@@ -192,4 +192,54 @@ class KaraokeStudioUnitTests {
         assertEquals("Queen", engine.state.value.trackArtist)
         engine.release()
     }
+
+    @Test
+    fun `AudioDecoder decodes WAV with JUNK metadata chunk and normalizes 48kHz mono to 44_1kHz stereo PCM`() = runBlocking {
+        val tmpDir = createTempDirectory("ks_wav_chunk").toFile()
+        try {
+            val wav = File(tmpDir, "chunked_48k_mono.wav")
+            val pcmCache = File(tmpDir, "out.pcm")
+            val sampleRate = 48000
+            val frames = 48000 // 1 second mono
+            val dataBytes = frames * 2
+            val junkPayload = ByteArray(16) { 0x55 }
+            val totalSize = 4 + (8 + junkPayload.size) + (8 + 16) + (8 + dataBytes)
+
+            val bb = java.nio.ByteBuffer.allocate(12 + totalSize - 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            bb.put("RIFF".toByteArray())
+            bb.putInt(totalSize)
+            bb.put("WAVE".toByteArray())
+            bb.put("JUNK".toByteArray())
+            bb.putInt(junkPayload.size)
+            bb.put(junkPayload)
+            bb.put("fmt ".toByteArray())
+            bb.putInt(16)
+            bb.putShort(1.toShort()) // PCM
+            bb.putShort(1.toShort()) // mono
+            bb.putInt(sampleRate)
+            bb.putInt(sampleRate * 2)
+            bb.putShort(2.toShort())
+            bb.putShort(16.toShort())
+            bb.put("data".toByteArray())
+            bb.putInt(dataBytes)
+            for (i in 0 until frames) {
+                bb.putShort(((i % 200) * 100).toShort())
+            }
+            wav.writeBytes(bb.array())
+
+            val info = AudioDecoder.decodeToPcmCache(wav, pcmCache)
+            assertEquals(44100, info.sampleRate)
+            assertEquals(2, info.channels)
+            assertTrue("Expected ~1000ms decoded, got ${info.durationMs}", info.durationMs in 950L..1050L)
+            assertTrue(pcmCache.exists() && pcmCache.length() >= 44100L * 4L - 64L)
+
+            val engine = StudioAudioEngine(ApplicationProvider.getApplicationContext())
+            engine.loadTracks(pcmCache, null, 0L, info.durationMs, "Test", "Artist")
+            assertTrue(engine.state.value.hasMusicLoaded)
+            assertEquals(info.durationMs, engine.state.value.durationMs)
+            engine.release()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
 }

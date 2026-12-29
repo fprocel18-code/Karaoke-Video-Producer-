@@ -108,6 +108,7 @@ class StudioViewModel(
     private val _snackbarMessage = MutableStateFlow<String?>(null)
 
     private var currentPcmFile: File? = null
+    private var audioLoadJob: Job? = null
     private var exportJob: Job? = null
     private var countdownJob: Job? = null
     @Volatile private var internalSyncCommit = false
@@ -234,6 +235,17 @@ class StudioViewModel(
                 .distinctUntilChanged()
                 .collect { playing ->
                     manualSyncEngine.onPlaybackStateChanged(playing)
+                }
+        }
+        viewModelScope.launch {
+            audioEngine.state
+                .map { it.lastError }
+                .distinctUntilChanged()
+                .collect { err ->
+                    if (!err.isNullOrBlank()) {
+                        showMessage(err)
+                        audioEngine.clearError()
+                    }
                 }
         }
         viewModelScope.launch {
@@ -406,7 +418,8 @@ class StudioViewModel(
     }
 
     fun importAudioUri(uri: Uri, onDone: () -> Unit = {}) {
-        viewModelScope.launch {
+        audioLoadJob?.cancel()
+        audioLoadJob = viewModelScope.launch {
             val proj = ensureActiveProject("Canción importada")
             _isDecodingAudio.value = true
             runCatching {
@@ -500,7 +513,8 @@ class StudioViewModel(
     }
 
     fun generatePracticeGuideTrack() {
-        viewModelScope.launch {
+        audioLoadJob?.cancel()
+        audioLoadJob = viewModelScope.launch {
             val proj = ensureActiveProject("Pista de práctica")
             _isDecodingAudio.value = true
             runCatching {
@@ -539,7 +553,8 @@ class StudioViewModel(
     }
 
     private fun reloadProjectAudio(project: KaraokeProject, seekAfterLoadMs: Long = 0L) {
-        viewModelScope.launch {
+        audioLoadJob?.cancel()
+        audioLoadJob = viewModelScope.launch {
             val audioFile = project.audioPath?.let { File(it) }?.takeIf { it.exists() }
             if (audioFile != null) {
                 _isDecodingAudio.value = true
