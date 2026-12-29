@@ -62,6 +62,7 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
     @Volatile private var voiceWavFile: File? = null
     @Volatile private var musicTotalFrames: Long = 0L
     @Volatile private var voiceTotalFrames: Long = 0L
+    @Volatile var onMissingPcmRecovery: (() -> Unit)? = null
 
     @Volatile private var currentFrame: Long = 0L
     @Volatile private var trimStartMs: Long = 0L
@@ -257,8 +258,32 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
 
     override fun play() {
         if (_state.value.isPlaying) return
+        val existingMusic = musicPcmFile
+        if (existingMusic != null && (!existingMusic.exists() || existingMusic.length() < AudioDecoder.BYTES_PER_FRAME)) {
+            musicPcmFile = null
+            musicTotalFrames = 0L
+            _state.value = _state.value.copy(hasMusicLoaded = false)
+            val recovery = onMissingPcmRecovery
+            if (recovery != null) {
+                recovery.invoke()
+            } else {
+                _state.value = _state.value.copy(lastError = "La pista de audio temporal fue eliminada. Recargando...")
+            }
+            return
+        }
+        val existingVoice = voiceWavFile
+        if (existingVoice != null && (!existingVoice.exists() || existingVoice.length() <= 44L)) {
+            voiceWavFile = null
+            voiceTotalFrames = 0L
+            _state.value = _state.value.copy(hasVoiceLoaded = false)
+        }
         if (musicPcmFile == null && voiceWavFile == null) {
-            _state.value = _state.value.copy(lastError = "Aún no hay una pista de audio decodificada lista para reproducir")
+            val recovery = onMissingPcmRecovery
+            if (recovery != null) {
+                recovery.invoke()
+            } else {
+                _state.value = _state.value.copy(lastError = "Aún no hay una pista de audio decodificada lista para reproducir")
+            }
             return
         }
         if (_state.value.durationMs <= 0L) {
@@ -431,8 +456,36 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
                 throw IllegalStateException("AudioTrack no pudo inicializarse en este dispositivo")
             }
 
-            musicRaf = musicPcmFile?.let { RandomAccessFile(it, "r") }
-            voiceRaf = voiceWavFile?.let { RandomAccessFile(it, "r") }
+            val currentMusic = musicPcmFile
+            if (currentMusic != null && (!currentMusic.exists() || currentMusic.length() < AudioDecoder.BYTES_PER_FRAME)) {
+                musicPcmFile = null
+                musicTotalFrames = 0L
+                _state.value = _state.value.copy(
+                    isPlaying = false,
+                    hasMusicLoaded = false,
+                    musicMeter = 0f,
+                    voiceMeter = 0f
+                )
+                unregisterBecomingNoisyReceiver()
+                abandonAudioFocus()
+                val recovery = onMissingPcmRecovery
+                if (recovery != null) {
+                    recovery.invoke()
+                } else {
+                    _state.value = _state.value.copy(lastError = "El archivo de audio en caché no está disponible. Vuelve a cargar la pista.")
+                }
+                return
+            }
+
+            musicRaf = currentMusic?.let { RandomAccessFile(it, "r") }
+            voiceRaf = voiceWavFile?.takeIf { it.exists() && it.length() > 44L }?.let { RandomAccessFile(it, "r") }
+            if (musicRaf == null && voiceRaf == null) {
+                _state.value = _state.value.copy(isPlaying = false, hasMusicLoaded = false, hasVoiceLoaded = false)
+                unregisterBecomingNoisyReceiver()
+                abandonAudioFocus()
+                onMissingPcmRecovery?.invoke()
+                return
+            }
             dsp.reset()
             track.play()
 
@@ -444,6 +497,7 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
             var frameCursor = currentFrame
             var totalFramesWritten = 0L
             var baseFrameAtStart = frameCursor
+            var headOffsetAtSeek = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
 
             while (coroutineContext.isActive && generation == playbackGeneration && _state.value.isPlaying) {
                 val seekTo = seekRequestedFrame
@@ -456,6 +510,7 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
                     track.pause()
                     track.flush()
                     track.play()
+                    headOffsetAtSeek = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
                 }
 
                 if (abs(speed - lastSpeed) > 0.01f) {
@@ -564,7 +619,7 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
                 totalFramesWritten += framesPerChunk
                 currentFrame = frameCursor
 
-                val playedHead = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                val playedHead = (track.playbackHeadPosition.toLong() and 0xFFFFFFFFL) - headOffsetAtSeek
                 val actualFrame = if (playedHead in 1..totalFramesWritten) {
                     baseFrameAtStart + playedHead
                 } else {
@@ -595,6 +650,25 @@ class StudioAudioEngine(private val context: Context) : AudioClock {
                 )
                 unregisterBecomingNoisyReceiver()
                 abandonAudioFocus()
+            }
+        } catch (e: java.io.FileNotFoundException) {
+            if (generation == playbackGeneration) {
+                musicPcmFile = null
+                musicTotalFrames = 0L
+                _state.value = _state.value.copy(
+                    isPlaying = false,
+                    hasMusicLoaded = false,
+                    musicMeter = 0f,
+                    voiceMeter = 0f
+                )
+                unregisterBecomingNoisyReceiver()
+                abandonAudioFocus()
+                val recovery = onMissingPcmRecovery
+                if (recovery != null) {
+                    recovery.invoke()
+                } else {
+                    _state.value = _state.value.copy(lastError = "No se encontró el archivo de audio decodificado. Vuelve a importarlo.")
+                }
             }
         } catch (e: Exception) {
             if (generation == playbackGeneration) {

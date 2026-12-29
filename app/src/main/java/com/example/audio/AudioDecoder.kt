@@ -128,17 +128,23 @@ object AudioDecoder {
             var sawInputEOS = false
             var sawOutputEOS = false
 
-            BufferedOutputStream(FileOutputStream(tempFile), 128 * 1024).use { out ->
+            BufferedOutputStream(FileOutputStream(tempFile), 256 * 1024).use { out ->
                 while (!sawOutputEOS) {
                     coroutineContext.ensureActive()
+                    var didWork = false
+
                     if (!sawInputEOS) {
-                        val inIdx = codec.dequeueInputBuffer(5_000L)
-                        if (inIdx >= 0) {
+                        for (feedAttempt in 0 until 4) {
+                            val timeoutUs = if (feedAttempt == 0) 1_000L else 0L
+                            val inIdx = codec.dequeueInputBuffer(timeoutUs)
+                            if (inIdx < 0) break
+                            didWork = true
                             val inBuf = codec.getInputBuffer(inIdx)!!
                             val sampleSize = extractor.readSampleData(inBuf, 0)
                             if (sampleSize < 0) {
                                 codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                 sawInputEOS = true
+                                break
                             } else {
                                 codec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
                                 extractor.advance()
@@ -146,38 +152,43 @@ object AudioDecoder {
                         }
                     }
 
-                    val outIdx = codec.dequeueOutputBuffer(bufferInfo, 5_000L)
-                    when {
-                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                            val newFmt = codec.outputFormat
-                            if (newFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                                srcSampleRate = newFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    var drainTimeoutUs = if (didWork) 0L else 1_500L
+                    while (!sawOutputEOS) {
+                        val outIdx = codec.dequeueOutputBuffer(bufferInfo, drainTimeoutUs)
+                        drainTimeoutUs = 0L
+                        when {
+                            outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                                val newFmt = codec.outputFormat
+                                if (newFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                                    srcSampleRate = newFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                                }
+                                if (newFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                                    srcChannels = newFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                                }
+                                if (newFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                                    pcmEncoding = newFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                                }
                             }
-                            if (newFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                                srcChannels = newFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                            outIdx >= 0 -> {
+                                val outBuf = codec.getOutputBuffer(outIdx)
+                                if (outBuf != null && bufferInfo.size > 0) {
+                                    outBuf.position(bufferInfo.offset)
+                                    outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                                    writeNormalizedPcmChunk(
+                                        buffer = outBuf,
+                                        srcSampleRate = srcSampleRate,
+                                        srcChannels = srcChannels,
+                                        pcmEncoding = pcmEncoding,
+                                        out = out,
+                                        scratch = scratch
+                                    )
+                                }
+                                codec.releaseOutputBuffer(outIdx, false)
+                                if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                    sawOutputEOS = true
+                                }
                             }
-                            if (newFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
-                                pcmEncoding = newFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
-                            }
-                        }
-                        outIdx >= 0 -> {
-                            val outBuf = codec.getOutputBuffer(outIdx)
-                            if (outBuf != null && bufferInfo.size > 0) {
-                                outBuf.position(bufferInfo.offset)
-                                outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                                writeNormalizedPcmChunk(
-                                    buffer = outBuf,
-                                    srcSampleRate = srcSampleRate,
-                                    srcChannels = srcChannels,
-                                    pcmEncoding = pcmEncoding,
-                                    out = out,
-                                    scratch = scratch
-                                )
-                            }
-                            codec.releaseOutputBuffer(outIdx, false)
-                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                                sawOutputEOS = true
-                            }
+                            else -> break
                         }
                     }
                 }

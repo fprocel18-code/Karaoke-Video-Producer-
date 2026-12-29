@@ -112,6 +112,9 @@ class StudioViewModel(
     private var exportJob: Job? = null
     private var countdownJob: Job? = null
     @Volatile private var internalSyncCommit = false
+    @Volatile private var pendingPlayAfterAudioLoad = false
+    @Volatile private var lastRecoveredProjectId: String? = null
+    @Volatile private var lastRecoveryTimestampMs: Long = 0L
 
     val audioState: StateFlow<AudioEngineState> = audioEngine.state
     val recorderState: StateFlow<RecorderState> = recorderEngine.state
@@ -222,6 +225,7 @@ class StudioViewModel(
     init {
         recorderEngine.refreshInputDevices()
         refreshStorageStats()
+        audioEngine.onMissingPcmRecovery = { requestAudioRecoveryAndPlay() }
         viewModelScope.launch {
             settingsDataStore.settingsFlow.collect { s ->
                 manualSyncEngine.setResponseDelay(s.syncResponseDelayMs, s.syncCompensationEnabled)
@@ -324,6 +328,8 @@ class StudioViewModel(
         )
         audioEngine.clearFragmentLoop()
         audioEngine.updateMixerAndEffects(project.mixer, project.vocalEffects)
+        pendingPlayAfterAudioLoad = false
+        lastRecoveredProjectId = null
         reloadProjectAudio(project, initialPositionMs)
     }
 
@@ -449,6 +455,8 @@ class StudioViewModel(
                 _waveformPeaks.value = decoded.waveformPeaks
 
                 val voiceFile = findActiveRecordingFile(updated)
+                val shouldAutoPlay = pendingPlayAfterAudioLoad
+                pendingPlayAfterAudioLoad = false
                 audioEngine.loadTracks(
                     musicPcm = currentPcmFile,
                     voiceWav = voiceFile,
@@ -458,10 +466,14 @@ class StudioViewModel(
                     artist = updated.artist
                 )
                 refreshStorageStats()
+                if (shouldAutoPlay && (currentPcmFile != null || voiceFile != null)) {
+                    audioEngine.play()
+                }
             }.onSuccess {
                 showMessage("Canción importada y lista en el estudio")
                 onDone()
             }.onFailure { err ->
+                pendingPlayAfterAudioLoad = false
                 showMessage("No se pudo decodificar el audio: ${err.message}")
             }
             _isDecodingAudio.value = false
@@ -552,7 +564,41 @@ class StudioViewModel(
         }
     }
 
-    private fun reloadProjectAudio(project: KaraokeProject, seekAfterLoadMs: Long = 0L) {
+    private fun requestAudioRecoveryAndPlay() {
+        val proj = _activeProject.value ?: run {
+            showMessage("Aún no hay una pista de audio cargada")
+            return
+        }
+        val audioFile = proj.audioPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+        if (audioFile == null) {
+            pendingPlayAfterAudioLoad = false
+            showMessage("Este proyecto no tiene archivo de audio disponible. Impórtalo en la pestaña Audio.")
+            return
+        }
+        if (_isDecodingAudio.value) {
+            pendingPlayAfterAudioLoad = true
+            showMessage("Preparando audio... la reproducción iniciará al terminar.")
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (lastRecoveredProjectId == proj.id && now - lastRecoveryTimestampMs < 10_000L) {
+            pendingPlayAfterAudioLoad = false
+            showMessage("No se pudo preparar el archivo de audio para reproducción.")
+            return
+        }
+        lastRecoveredProjectId = proj.id
+        lastRecoveryTimestampMs = now
+        val resumePos = audioEngine.currentPositionMs()
+        pendingPlayAfterAudioLoad = true
+        showMessage("Reconstruyendo caché de audio...")
+        reloadProjectAudio(proj, seekAfterLoadMs = resumePos, autoPlay = true)
+    }
+
+    private fun reloadProjectAudio(
+        project: KaraokeProject,
+        seekAfterLoadMs: Long = 0L,
+        autoPlay: Boolean = false
+    ) {
         audioLoadJob?.cancel()
         audioLoadJob = viewModelScope.launch {
             val audioFile = project.audioPath?.let { File(it) }?.takeIf { it.exists() }
@@ -575,12 +621,20 @@ class StudioViewModel(
                     if (seekAfterLoadMs > 0L) {
                         audioEngine.seekToMs(seekAfterLoadMs)
                     }
-                }.onFailure {
+                    val triggerPlay = autoPlay || pendingPlayAfterAudioLoad
+                    pendingPlayAfterAudioLoad = false
+                    if (triggerPlay && (currentPcmFile != null || voiceFile != null)) {
+                        audioEngine.play()
+                    }
+                }.onFailure { err ->
+                    pendingPlayAfterAudioLoad = false
                     _waveformPeaks.value = emptyList()
                     currentPcmFile = null
+                    showMessage("Error preparando audio: ${err.message ?: "formato incompatible"}")
                 }
                 _isDecodingAudio.value = false
             } else {
+                pendingPlayAfterAudioLoad = false
                 currentPcmFile = null
                 _waveformPeaks.value = emptyList()
                 val voiceFile = findActiveRecordingFile(project)
@@ -594,6 +648,9 @@ class StudioViewModel(
                 )
                 if (seekAfterLoadMs > 0L) {
                     audioEngine.seekToMs(seekAfterLoadMs)
+                }
+                if (autoPlay && voiceFile != null) {
+                    audioEngine.play()
                 }
             }
         }
@@ -1393,9 +1450,12 @@ class StudioViewModel(
 
     fun clearPcmCache() {
         viewModelScope.launch(Dispatchers.IO) {
-            repository.fileStorage.clearPcmCache()
+            val activePaths = currentPcmFile?.let { setOf(it.absolutePath) } ?: emptySet()
+            repository.fileStorage.clearPcmCache(excludePaths = activePaths)
             refreshStorageStats()
-            withContext(Dispatchers.Main) { showMessage("Caché de audio temporal liberada") }
+            withContext(Dispatchers.Main) {
+                showMessage("Caché de audio inactiva liberada")
+            }
         }
     }
 

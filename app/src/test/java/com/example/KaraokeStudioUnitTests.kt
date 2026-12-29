@@ -4,10 +4,13 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.audio.AudioDecoder
 import com.example.audio.StudioAudioEngine
 import com.example.audio.VocalDspProcessor
+import com.example.data.local.ProjectFileStorage
 import com.example.data.local.ProjectJsonSerializer
 import com.example.export.AudioExporter
+import com.example.lyrics.KaraokeLineLayout
 import com.example.lyrics.LyricParsers
 import com.example.model.KaraokeProject
+import com.example.model.LyricAlignment
 import com.example.model.LyricLine
 import com.example.model.LyricWord
 import com.example.model.VideoComposerConfig
@@ -237,6 +240,65 @@ class KaraokeStudioUnitTests {
             engine.loadTracks(pcmCache, null, 0L, info.durationMs, "Test", "Artist")
             assertTrue(engine.state.value.hasMusicLoaded)
             assertEquals(info.durationMs, engine.state.value.durationMs)
+            engine.release()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `wrapped karaoke words advance vertically instead of overlapping previous row words`() {
+        // Simulates "si es verdad que quieres tu dejarme ya" where "ya" overflows row 0
+        val words = listOf("si", "es", "verdad", "que", "quieres", "tu", "dejarme", "ya")
+        val widths = listOf(22f, 30f, 88f, 48f, 92f, 28f, 102f, 34f)
+        val heights = List(words.size) { 36f }
+        val layout = KaraokeLineLayout.layoutWrappedWords(
+            wordWidths = widths,
+            wordHeights = heights,
+            spaceWidth = 12f,
+            canvasWidth = 420f,
+            horizontalMargin = 24f,
+            alignment = LyricAlignment.CENTER
+        )
+
+        assertTrue("Expected line to wrap into 2 rows, got ${layout.rowCount}", layout.rowCount >= 2)
+        val firstWord = layout.placements.first()
+        val lastWord = layout.placements.last()
+        assertEquals(0, firstWord.rowIndex)
+        assertEquals(1, lastWord.rowIndex)
+        assertTrue(
+            "Wrapped word 'ya' must have strictly greater Y (${lastWord.yOffset}) than 'si' (${firstWord.yOffset})",
+            lastWord.yOffset > firstWord.yOffset + firstWord.height * 0.9f
+        )
+    }
+
+    @Test
+    fun `ProjectFileStorage stores PCM cache in persistent filesDir and StudioAudioEngine triggers recovery on missing PCM`() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val storage = ProjectFileStorage(ctx)
+        val cacheFile = storage.pcmCacheFileFor("/some/project/song.mp3")
+        assertTrue(
+            "PCM cache must live under filesDir to survive OS cache trimming, was ${cacheFile.absolutePath}",
+            cacheFile.absolutePath.startsWith(ctx.filesDir.absolutePath)
+        )
+
+        val tmpDir = createTempDirectory("ks_missing_pcm").toFile()
+        try {
+            val pcmFile = File(tmpDir, "temp.raw").apply { writeBytes(ByteArray(44100 * 4)) }
+            val engine = StudioAudioEngine(ctx)
+            var recoveryTriggered = 0
+            engine.onMissingPcmRecovery = { recoveryTriggered++ }
+            engine.loadTracks(pcmFile, null, 0L, 1000L, "Song", "Artist")
+            assertTrue(engine.state.value.hasMusicLoaded)
+
+            // Simulate OS/user deleting PCM file from disk before Play
+            assertTrue(pcmFile.delete())
+            engine.play()
+
+            assertEquals(1, recoveryTriggered)
+            assertFalse(engine.state.value.isPlaying)
+            assertFalse(engine.state.value.hasMusicLoaded)
+            assertNull(engine.state.value.lastError)
             engine.release()
         } finally {
             tmpDir.deleteRecursively()

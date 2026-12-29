@@ -22,15 +22,19 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.lyrics.KaraokeLineLayout
 import com.example.lyrics.LyricParsers
 import com.example.model.*
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -221,10 +225,19 @@ fun KaraokeStageCanvas(
             val scaleAdjust = if (enforceAspectRatio) (w / 420f).coerceIn(0.55f, 1.35f) else 1f
             val activeSizeSp = (style.fontSizeSp * scaleAdjust).coerceIn(13f, 44f)
             val stepY = activeSizeSp * 2.4f + style.lineSpacingDp * scaleAdjust
+            val horizontalMargin = (w * 0.06f).coerceAtLeast(16f)
+            val maxLineWidthPx = (w - horizontalMargin * 2f).coerceAtLeast(60f).toInt()
+            val composeTextAlign = when (style.alignment) {
+                LyricAlignment.LEFT -> TextAlign.Start
+                LyricAlignment.CENTER -> TextAlign.Center
+                LyricAlignment.RIGHT -> TextAlign.End
+            }
+
+            var minNextLineY = 16f
 
             for ((slotIdx, idx) in indicesToDraw.withIndex()) {
                 val rel = idx - centerIdx
-                val lineY = when (style.displayMode) {
+                val baseLineY = when (style.displayMode) {
                     LyricDisplayMode.OVERWRITE -> anchorY
                     LyricDisplayMode.SCROLLING -> anchorY + rel * stepY
                     LyricDisplayMode.PAGE_BY_PAGE -> {
@@ -232,11 +245,15 @@ fun KaraokeStageCanvas(
                         blockTop + slotIdx * stepY
                     }
                     LyricDisplayMode.HALF_BY_HALF -> {
-                        // Top region for even lines, bottom region for odd lines
                         if (idx % 2 == 0) (h * 0.30f).coerceAtLeast(24f) else (h * 0.64f).coerceAtMost(h - 40f)
                     }
                 }
-                if (lineY < 16f || lineY > h - 32f) continue
+                val lineY = if (style.displayMode == LyricDisplayMode.HALF_BY_HALF || style.displayMode == LyricDisplayMode.OVERWRITE) {
+                    baseLineY
+                } else {
+                    max(baseLineY, minNextLineY)
+                }
+                if (lineY < 16f || lineY > h - 24f) continue
 
                 val line = lines[idx]
                 val isActive = idx == activeIdx
@@ -249,48 +266,43 @@ fun KaraokeStageCanvas(
                     Shadow(color = Color.Black.copy(alpha = 0.85f), offset = Offset(2f, 3f), blurRadius = 6f)
                 } else null
 
-                val measuredLine = textMeasurer.measure(
-                    text = fullText,
-                    style = TextStyle(
-                        fontFamily = fontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = lineFontSp.sp
-                    )
-                )
-
-                val lineStartX = when (style.alignment) {
-                    LyricAlignment.LEFT -> w * 0.06f
-                    LyricAlignment.CENTER -> ((w - measuredLine.size.width) / 2f).coerceAtLeast(12f)
-                    LyricAlignment.RIGHT -> (w * 0.94f - measuredLine.size.width).coerceAtLeast(12f)
-                }
-
                 if (!isActive || words.isEmpty()) {
+                    val baseRes = textMeasurer.measure(
+                        text = fullText,
+                        constraints = Constraints(maxWidth = maxLineWidthPx),
+                        style = TextStyle(
+                            fontFamily = fontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = lineFontSp.sp,
+                            textAlign = composeTextAlign,
+                            color = Color(style.baseColorHex).copy(alpha = alpha),
+                            shadow = baseShadow
+                        )
+                    )
+                    val lineStartX = when (style.alignment) {
+                        LyricAlignment.LEFT -> horizontalMargin
+                        LyricAlignment.CENTER -> ((w - baseRes.size.width) / 2f).coerceAtLeast(horizontalMargin)
+                        LyricAlignment.RIGHT -> (w - horizontalMargin - baseRes.size.width).coerceAtLeast(horizontalMargin)
+                    }
                     if (style.outlineEnabled) {
                         val outlineRes = textMeasurer.measure(
                             text = fullText,
+                            constraints = Constraints(maxWidth = maxLineWidthPx),
                             style = TextStyle(
                                 fontFamily = fontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = lineFontSp.sp,
+                                textAlign = composeTextAlign,
                                 color = Color.Black.copy(alpha = 0.85f * alpha),
                                 drawStyle = Stroke(width = 4f, join = StrokeJoin.Round)
                             )
                         )
                         drawText(outlineRes, topLeft = Offset(lineStartX, lineY))
                     }
-                    val baseRes = textMeasurer.measure(
-                        text = fullText,
-                        style = TextStyle(
-                            fontFamily = fontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = lineFontSp.sp,
-                            color = Color(style.baseColorHex).copy(alpha = alpha),
-                            shadow = baseShadow
-                        )
-                    )
                     drawText(baseRes, topLeft = Offset(lineStartX, lineY))
+                    minNextLineY = lineY + baseRes.size.height + (style.lineSpacingDp * scaleAdjust).coerceAtLeast(10f)
                 } else {
-                    // Word-by-word progressive sweep
+                    // Word-by-word progressive sweep with clean multi-row wrapping
                     val spaceRes = textMeasurer.measure(
                         text = " ",
                         style = TextStyle(
@@ -299,11 +311,13 @@ fun KaraokeStageCanvas(
                             fontSize = lineFontSp.sp
                         )
                     )
-                    var xCursor = lineStartX
-                    words.forEachIndexed { wIdx, word ->
-                        val progress = LyricParsers.computeWordProgress(
-                            line, wIdx, positionMs, project.globalLyricOffsetMs
-                        )
+                    val measuredBases = ArrayList<TextLayoutResult>(words.size)
+                    val measuredOutlines = ArrayList<TextLayoutResult?>(words.size)
+                    val measuredHighlights = ArrayList<TextLayoutResult>(words.size)
+                    val wordWidths = ArrayList<Float>(words.size)
+                    val wordHeights = ArrayList<Float>(words.size)
+
+                    words.forEach { word ->
                         val wOutline = if (style.outlineEnabled) {
                             textMeasurer.measure(
                                 text = word.text,
@@ -335,31 +349,54 @@ fun KaraokeStageCanvas(
                                 color = Color(style.highlightColorHex)
                             )
                         )
+                        measuredOutlines.add(wOutline)
+                        measuredBases.add(wBase)
+                        measuredHighlights.add(wHighlight)
+                        wordWidths.add(wBase.size.width.toFloat())
+                        wordHeights.add(wBase.size.height.toFloat())
+                    }
 
-                        // Wrap gently if line exceeds canvas width
-                        if (xCursor + wBase.size.width > w - 16f && xCursor > lineStartX) {
-                            xCursor = lineStartX
-                        }
+                    val layout = KaraokeLineLayout.layoutWrappedWords(
+                        wordWidths = wordWidths,
+                        wordHeights = wordHeights,
+                        spaceWidth = spaceRes.size.width.toFloat(),
+                        canvasWidth = w,
+                        horizontalMargin = horizontalMargin,
+                        alignment = style.alignment
+                    )
 
-                        if (wOutline != null) {
-                            drawText(wOutline, topLeft = Offset(xCursor, lineY))
+                    val adjustedLineY = if (style.displayMode == LyricDisplayMode.OVERWRITE && layout.rowCount > 1) {
+                        (lineY - (layout.totalHeight - layout.rowHeight) * 0.5f).coerceAtLeast(16f)
+                    } else lineY
+
+                    layout.placements.forEach { placement ->
+                        val wIdx = placement.wordIndex
+                        val wordX = placement.x
+                        val wordY = adjustedLineY + placement.yOffset
+                        if (wordY > h - 12f || wordY + placement.height < 0f) return@forEach
+
+                        val progress = LyricParsers.computeWordProgress(
+                            line, wIdx, positionMs, project.globalLyricOffsetMs
+                        )
+                        measuredOutlines[wIdx]?.let { outlineRes ->
+                            drawText(outlineRes, topLeft = Offset(wordX, wordY))
                         }
-                        drawText(wBase, topLeft = Offset(xCursor, lineY))
+                        drawText(measuredBases[wIdx], topLeft = Offset(wordX, wordY))
 
                         if (progress > 0f) {
-                            val clipRight = xCursor + (wBase.size.width * progress)
+                            val clipRight = wordX + (placement.width * progress)
                             clipRect(
-                                left = xCursor,
-                                top = lineY - 4f,
+                                left = wordX,
+                                top = wordY - 4f,
                                 right = clipRight,
-                                bottom = lineY + wBase.size.height + 6f
+                                bottom = wordY + placement.height + 6f
                             ) {
-                                drawText(wHighlight, topLeft = Offset(xCursor, lineY))
+                                drawText(measuredHighlights[wIdx], topLeft = Offset(wordX, wordY))
                             }
                         }
-
-                        xCursor += wBase.size.width + spaceRes.size.width
                     }
+
+                    minNextLineY = adjustedLineY + layout.totalHeight + (style.lineSpacingDp * scaleAdjust).coerceAtLeast(10f)
                 }
             }
         }

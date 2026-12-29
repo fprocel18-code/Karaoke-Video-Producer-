@@ -21,7 +21,10 @@ class ProjectFileStorage(private val context: Context) {
         get() = File(context.filesDir, "exports").apply { mkdirs() }
 
     val cachePcmRoot: File
-        get() = File(context.cacheDir, "pcm_cache").apply { mkdirs() }
+        get() = File(context.filesDir, "pcm_cache").apply { mkdirs() }
+
+    private val legacyCachePcmRoot: File
+        get() = File(context.cacheDir, "pcm_cache")
 
     fun projectDir(projectId: String): File {
         return File(projectsRoot, projectId).apply { mkdirs() }
@@ -98,7 +101,20 @@ class ProjectFileStorage(private val context: Context) {
 
     fun pcmCacheFileFor(sourcePath: String): File {
         val hash = sourcePath.hashCode().toUInt().toString(16)
-        return File(cachePcmRoot, "pcm_$hash.raw")
+        val fileName = "pcm_$hash.raw"
+        val persistent = File(cachePcmRoot, fileName)
+        if (!persistent.exists()) {
+            val legacy = File(legacyCachePcmRoot, fileName)
+            if (legacy.exists() && legacy.length() >= 4096L) {
+                runCatching {
+                    if (!legacy.renameTo(persistent)) {
+                        legacy.copyTo(persistent, overwrite = true)
+                        legacy.delete()
+                    }
+                }
+            }
+        }
+        return persistent
     }
 
     fun deleteProjectFiles(projectId: String) {
@@ -110,8 +126,15 @@ class ProjectFileStorage(private val context: Context) {
         return dirSize(projectsRoot) + dirSize(exportsRoot) + dirSize(cachePcmRoot)
     }
 
-    fun clearPcmCache() {
-        cachePcmRoot.listFiles()?.forEach { it.delete() }
+    fun clearPcmCache(excludePaths: Set<String> = emptySet()) {
+        cachePcmRoot.listFiles()?.forEach { file ->
+            if (file.absolutePath !in excludePaths) {
+                file.delete()
+            }
+        }
+        if (legacyCachePcmRoot.exists()) {
+            legacyCachePcmRoot.listFiles()?.forEach { it.delete() }
+        }
     }
 
     fun resolveDisplayName(uri: Uri): String? {

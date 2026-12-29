@@ -18,6 +18,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
+import com.example.lyrics.KaraokeLineLayout
 import com.example.lyrics.LyricParsers
 import com.example.model.KaraokeProject
 import com.example.model.LyricAlignment
@@ -348,9 +349,12 @@ object VideoKaraokeExporter {
         paintStroke.strokeWidth = max(2f, baseFontPx * 0.08f)
         paintStroke.color = Color.argb(210, 0, 0, 0)
 
+        val horizontalMargin = width * 0.08f
+        var minNextY = baseFontPx
+
         for ((slotIdx, idx) in visibleIndices.withIndex()) {
             val rel = idx - safeCenter
-            val y = when (style.displayMode) {
+            val rawY = when (style.displayMode) {
                 LyricDisplayMode.OVERWRITE -> centerY
                 LyricDisplayMode.SCROLLING -> centerY + rel * spacingPx
                 LyricDisplayMode.PAGE_BY_PAGE -> {
@@ -358,6 +362,11 @@ object VideoKaraokeExporter {
                     top + slotIdx * spacingPx
                 }
                 LyricDisplayMode.HALF_BY_HALF -> if (idx % 2 == 0) height * 0.34f else height * 0.68f
+            }
+            val y = if (style.displayMode == LyricDisplayMode.HALF_BY_HALF || style.displayMode == LyricDisplayMode.OVERWRITE) {
+                rawY
+            } else {
+                max(rawY, minNextY)
             }
             val line = lines[idx]
             val isActive = idx == activeIdx
@@ -369,48 +378,55 @@ object VideoKaraokeExporter {
             paintStroke.textSize = size
 
             val words = if (line.words.isNotEmpty()) line.words else LyricParsers.splitLineIntoWords(line)
-            val fullText = if (words.isNotEmpty()) words.joinToString(" ") { it.text } else line.text
-            val totalWidth = paintText.measureText(fullText)
-
-            val startX = when (style.alignment) {
-                LyricAlignment.LEFT -> width * 0.08f
-                LyricAlignment.CENTER -> (width - totalWidth) / 2f
-                LyricAlignment.RIGHT -> width * 0.92f - totalWidth
-            }
+            val spaceW = paintText.measureText(" ")
+            val wordTexts = if (words.isNotEmpty()) words.map { it.text } else line.text.trim().split(Regex("""\s+""")).filter { it.isNotEmpty() }
+            val wordWidths = wordTexts.map { paintText.measureText(it) }
+            val wordHeights = List(wordTexts.size) { size }
+            val layout = KaraokeLineLayout.layoutWrappedWords(
+                wordWidths = wordWidths,
+                wordHeights = wordHeights,
+                spaceWidth = spaceW,
+                canvasWidth = width.toFloat(),
+                horizontalMargin = horizontalMargin,
+                alignment = style.alignment
+            )
 
             if (!isActive || words.isEmpty()) {
                 paintText.color = withAlpha(style.baseColorHex.toInt(), alpha)
-                if (style.outlineEnabled) canvas.drawText(fullText, startX, y, paintStroke)
-                canvas.drawText(fullText, startX, y, paintText)
+                layout.placements.forEach { placement ->
+                    val wText = wordTexts.getOrNull(placement.wordIndex) ?: return@forEach
+                    val wordY = y + placement.yOffset
+                    if (style.outlineEnabled) canvas.drawText(wText, placement.x, wordY, paintStroke)
+                    canvas.drawText(wText, placement.x, wordY, paintText)
+                }
             } else {
-                var xCursor = startX
-                val spaceW = paintText.measureText(" ")
-                words.forEachIndexed { wIdx, word ->
-                    val wText = word.text
-                    val wWidth = paintText.measureText(wText)
+                layout.placements.forEach { placement ->
+                    val wIdx = placement.wordIndex
+                    val wText = wordTexts.getOrNull(wIdx) ?: return@forEach
+                    val wordX = placement.x
+                    val wordY = y + placement.yOffset
+                    val wWidth = placement.width
                     val progress = LyricParsers.computeWordProgress(line, wIdx, songPosMs, project.globalLyricOffsetMs)
 
-                    // Base text
                     paintText.color = withAlpha(style.baseColorHex.toInt(), 220)
-                    if (style.outlineEnabled) canvas.drawText(wText, xCursor, y, paintStroke)
-                    canvas.drawText(wText, xCursor, y, paintText)
+                    if (style.outlineEnabled) canvas.drawText(wText, wordX, wordY, paintStroke)
+                    canvas.drawText(wText, wordX, wordY, paintText)
 
-                    // Progressive sweep highlight
                     if (progress > 0f) {
                         canvas.save()
                         canvas.clipRect(
-                            xCursor,
-                            y - size * 1.2f,
-                            xCursor + wWidth * progress,
-                            y + size * 0.4f
+                            wordX,
+                            wordY - size * 1.2f,
+                            wordX + wWidth * progress,
+                            wordY + size * 0.4f
                         )
                         paintHighlight.color = withAlpha(style.highlightColorHex.toInt(), 255)
-                        canvas.drawText(wText, xCursor, y, paintHighlight)
+                        canvas.drawText(wText, wordX, wordY, paintHighlight)
                         canvas.restore()
                     }
-                    xCursor += wWidth + spaceW
                 }
             }
+            minNextY = y + layout.totalHeight + size * 0.35f
         }
     }
 
