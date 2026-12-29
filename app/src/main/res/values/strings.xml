@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Karaoke Studio</string>
+    <string name="studio_brand_title">Karaoke Studio Pro</string>
+    <string name="nav_home">Inicio</string>
+    <string name="nav_projects">Proyectos</string>
+    <string name="nav_create">Crear</string>
+    <string name="nav_record">Grabar</string>
+    <string name="nav_settings">Ajustes</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "Karaoke Studio",
+  "description": "Estudio profesional de creación, sincronización palabra por palabra, grabación vocal con efectos DSP, mezcla multipista y exportación de vídeos karaoke sin publicidad y 100% offline.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
