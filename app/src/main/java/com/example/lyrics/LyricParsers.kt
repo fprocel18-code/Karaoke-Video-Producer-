@@ -1,5 +1,7 @@
 package com.example.lyrics
 
+import com.example.model.IntroTimingMode
+import com.example.model.KaraokeProject
 import com.example.model.LyricLine
 import com.example.model.LyricWord
 import org.json.JSONArray
@@ -270,6 +272,58 @@ object LyricParsers {
         val direct = lines.indexOfLast { adjustedPos >= it.startMs && adjustedPos <= it.endMs }
         if (direct >= 0) return direct
         return lines.indexOfLast { adjustedPos >= it.startMs }
+    }
+
+    data class IntroWindow(
+        val shouldShowCover: Boolean,
+        val coverEndMs: Long,
+        val firstLyricStartMs: Long?,
+        val preRollSecondsLeft: Int
+    )
+
+    fun resolveIntroWindow(project: KaraokeProject, songPositionMs: Long): IntroWindow {
+        val cfg = project.videoConfig
+        val syncedStarts = project.lyrics.mapNotNull { line ->
+            val hasSync = line.startMs > 0L || line.endMs > 0L || line.words.any { it.isSynced }
+            if (hasSync) max(0L, line.startMs + project.globalLyricOffsetMs) else null
+        }
+        val firstLyricStartMs = syncedStarts.minOrNull()
+        val trimBase = project.trimStartMs.coerceAtLeast(0L)
+
+        val coverEndMs = if (!cfg.showCoverIntro) {
+            trimBase
+        } else {
+            when (cfg.introTimingMode) {
+                IntroTimingMode.BEFORE_FIRST_LYRIC -> {
+                    if (firstLyricStartMs != null) {
+                        max(trimBase, firstLyricStartMs - cfg.introLeadBeforeLyricsMs.coerceAtLeast(0L))
+                    } else {
+                        trimBase + cfg.coverDurationMs.coerceAtLeast(0L)
+                    }
+                }
+                IntroTimingMode.FIXED_DURATION -> {
+                    val raw = trimBase + cfg.coverDurationMs.coerceAtLeast(0L)
+                    if (firstLyricStartMs != null) minOf(raw, firstLyricStartMs) else raw
+                }
+            }
+        }
+
+        val shouldShowCover = cfg.showCoverIntro &&
+            songPositionMs < coverEndMs &&
+            (firstLyricStartMs == null || songPositionMs < firstLyricStartMs)
+
+        val preRollSecondsLeft = if (!shouldShowCover && firstLyricStartMs != null && songPositionMs < firstLyricStartMs) {
+            (((firstLyricStartMs - songPositionMs) + 999L) / 1000L).toInt().coerceAtLeast(1)
+        } else {
+            0
+        }
+
+        return IntroWindow(
+            shouldShowCover = shouldShowCover,
+            coverEndMs = coverEndMs,
+            firstLyricStartMs = firstLyricStartMs,
+            preRollSecondsLeft = preRollSecondsLeft
+        )
     }
 
     // ---- EXPORTERS ----

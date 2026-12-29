@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +63,7 @@ fun ManualSyncProScreen(
     var showResetMenu by remember { mutableStateOf(false) }
     var showResetAllConfirm by remember { mutableStateOf(false) }
     var showLivePreviewStage by remember { mutableStateOf(false) }
+    var showToolsAccordion by rememberSaveable { mutableStateOf(false) }
 
     // High-frequency AudioClock visual sampling during playback/review (timestamps themselves always read AudioClock directly)
     var liveClockMs by remember(audioState.positionMs) { mutableLongStateOf(audioState.positionMs) }
@@ -190,7 +197,9 @@ fun ManualSyncProScreen(
                         },
                         modifier = Modifier.weight(1f)
                     )
-                    SyncRecoveryToolbar(
+                    SyncToolsAccordion(
+                        expanded = showToolsAccordion,
+                        onToggleExpanded = { showToolsAccordion = !showToolsAccordion },
                         syncState = syncState,
                         showResetMenu = showResetMenu,
                         onToggleResetMenu = { showResetMenu = it },
@@ -206,6 +215,10 @@ fun ManualSyncProScreen(
                         },
                         onSyncUp = {
                             viewModel.manualSyncEngine.onPrimarySyncUp()
+                        },
+                        onMarkEnd = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            viewModel.manualSyncEngine.markEndOfCurrentWord()
                         }
                     )
                 }
@@ -344,10 +357,12 @@ fun ManualSyncProScreen(
                         .border(1.dp, StudioOutline)
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        SyncRecoveryToolbar(
+                        SyncToolsAccordion(
+                            expanded = showToolsAccordion,
+                            onToggleExpanded = { showToolsAccordion = !showToolsAccordion },
                             syncState = syncState,
                             showResetMenu = showResetMenu,
                             onToggleResetMenu = { showResetMenu = it },
@@ -363,6 +378,10 @@ fun ManualSyncProScreen(
                             },
                             onSyncUp = {
                                 viewModel.manualSyncEngine.onPrimarySyncUp()
+                            },
+                            onMarkEnd = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.manualSyncEngine.markEndOfCurrentWord()
                             }
                         )
                     }
@@ -959,6 +978,89 @@ private fun SyncReviewDiagnosticsCard(
     }
 }
 
+@Composable
+private fun SyncToolsAccordion(
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    syncState: ManualSyncState,
+    showResetMenu: Boolean,
+    onToggleResetMenu: (Boolean) -> Unit,
+    onOpenAdjustWord: () -> Unit,
+    onRequestResetAll: () -> Unit,
+    viewModel: StudioViewModel
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            color = if (expanded) StudioSurfaceHigh else StudioSurfaceVariant,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .border(1.dp, if (expanded) ElectricCyan.copy(alpha = 0.55f) else StudioOutline, RoundedCornerShape(10.dp))
+                .clickable(onClick = onToggleExpanded)
+                .testTag("sync_pro_tools_accordion_btn")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = null,
+                        tint = if (expanded) ElectricCyan else TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (expanded) "Ocultar herramientas" else "Herramientas de edición",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (expanded) ElectricCyan else TextPrimary
+                    )
+                    if (!expanded && syncState.undoDepth > 0) {
+                        Surface(
+                            color = VividViolet.copy(alpha = 0.25f),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = "${syncState.undoDepth} hist.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextPrimary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Contraer herramientas" else "Expandir herramientas",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Box(modifier = Modifier.padding(top = 8.dp)) {
+                SyncRecoveryToolbar(
+                    syncState = syncState,
+                    showResetMenu = showResetMenu,
+                    onToggleResetMenu = onToggleResetMenu,
+                    onOpenAdjustWord = onOpenAdjustWord,
+                    onRequestResetAll = onRequestResetAll,
+                    viewModel = viewModel
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SyncRecoveryToolbar(
@@ -1068,77 +1170,145 @@ private fun SyncRecoveryToolbar(
 private fun PrimarySpaceSyncTouchPad(
     syncState: ManualSyncState,
     onSyncDown: () -> Unit,
-    onSyncUp: () -> Unit
+    onSyncUp: () -> Unit,
+    onMarkEnd: () -> Unit
 ) {
     val activeWord = syncState.lines.getOrNull(syncState.cursor.lineIndex)
         ?.words?.getOrNull(syncState.cursor.wordIndex)
+    val canCloseMark = syncState.holdingActiveWord || syncState.lastMarkedWordLabel != null
 
-    val containerColor = when {
+    val markContainerColor = when {
         syncState.holdingActiveWord -> StudioEmerald
         syncState.engineState == SyncEngineState.COMPLETED -> StudioEmerald.copy(alpha = 0.85f)
         else -> ElectricBlue
     }
+    val endContainerColor = when {
+        syncState.holdingActiveWord -> StudioCoral
+        canCloseMark -> VividViolet
+        else -> StudioSurfaceHigh
+    }
+    val endBorderColor = when {
+        syncState.holdingActiveWord -> Color.White
+        canCloseMark -> NeonViolet
+        else -> StudioOutline
+    }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = containerColor,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .border(
-                width = 2.dp,
-                color = if (syncState.holdingActiveWord) Color.White else ElectricCyan,
-                shape = RoundedCornerShape(16.dp)
-            )
-            .testTag("sync_pro_space_btn")
-            .pointerInput(syncState.captureMode) {
-                detectTapGestures(
-                    onPress = {
-                        onSyncDown()
-                        try {
-                            awaitRelease()
-                        } finally {
-                            onSyncUp()
-                        }
-                    }
-                )
-            }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
+        // Left half: Mark start of current word & advance
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = markContainerColor,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = when {
-                        syncState.holdingActiveWord -> "SOLTAR AL TERMINAR PALABRA"
-                        syncState.captureMode == SyncCaptureMode.DURATION_HOLD -> "MANTENER ESPACIO / PULSAR"
-                        syncState.engineState == SyncEngineState.COMPLETED -> "SINCRONIZACIÓN COMPLETA (TOCA PARA RESINCRONIZAR)"
-                        else -> "ESPACIO / MARCAR PALABRA"
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                .weight(1f)
+                .heightIn(min = 64.dp)
+                .border(
+                    width = 2.dp,
+                    color = if (syncState.holdingActiveWord) Color.White else ElectricCyan,
+                    shape = RoundedCornerShape(16.dp)
                 )
-                Text(
-                    text = activeWord?.let { "Siguiente: \"${it.text}\"" } ?: "Todas las palabras sincronizadas",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.92f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                .testTag("sync_pro_space_btn")
+                .pointerInput(syncState.captureMode) {
+                    detectTapGestures(
+                        onPress = {
+                            onSyncDown()
+                            try {
+                                awaitRelease()
+                            } finally {
+                                onSyncUp()
+                            }
+                        }
+                    )
+                }
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = when {
+                            syncState.holdingActiveWord -> "SOLTAR"
+                            syncState.captureMode == SyncCaptureMode.DURATION_HOLD -> "MANTENER"
+                            syncState.engineState == SyncEngineState.COMPLETED -> "RESINCRONIZAR"
+                            else -> "MARCAR"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = activeWord?.let { "\"${it.text}\"" } ?: "Completado",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.92f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Default.SpaceBar,
+                    contentDescription = "Marcar inicio de palabra",
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
                 )
             }
-            Icon(
-                imageVector = Icons.Default.SpaceBar,
-                contentDescription = "Sincronizar palabra con barra espaciadora",
-                tint = Color.White,
-                modifier = Modifier.size(30.dp)
-            )
+        }
+
+        // Right half: Stamp explicit end timestamp on the last marked word & lock it
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = endContainerColor,
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 64.dp)
+                .border(
+                    width = 2.dp,
+                    color = endBorderColor,
+                    shape = RoundedCornerShape(16.dp)
+                )
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(enabled = canCloseMark, onClick = onMarkEnd)
+                .testTag("sync_pro_end_mark_btn")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "FIN MARCA",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (canCloseMark) Color.White else TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = syncState.lastMarkedWordLabel?.let { "Cerrar \"$it\"" } ?: "Sin palabra",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (canCloseMark) Color.White.copy(alpha = 0.92f) else TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Default.Stop,
+                    contentDescription = "Finalizar marca de tiempo actual",
+                    tint = if (canCloseMark) Color.White else TextMuted,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
         }
     }
 }

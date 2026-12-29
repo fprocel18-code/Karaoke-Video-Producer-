@@ -154,39 +154,63 @@ fun KaraokeStageCanvas(
             // Dim overlay for readability
             drawRect(Color.Black.copy(alpha = style.backgroundDimAlpha.coerceIn(0f, 0.85f)))
 
-            // 2. Cover card intro if active and within cover duration
-            if (videoCfg.showCoverIntro && positionMs < videoCfg.coverDurationMs && project.lyrics.isNotEmpty() &&
-                (project.lyrics.firstOrNull()?.startMs ?: 0L) > positionMs
-            ) {
+            // 2. Cover card intro controlled by BEFORE_FIRST_LYRIC lead time or FIXED_DURATION
+            val introWindow = LyricParsers.resolveIntroWindow(project, positionMs)
+            if (introWindow.shouldShowCover) {
+                val maxIntroW = (w * 0.88f).toInt().coerceAtLeast(80)
                 val titleRes = textMeasurer.measure(
                     text = project.name,
+                    constraints = Constraints(maxWidth = maxIntroW),
                     style = TextStyle(
                         fontFamily = fontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = (style.fontSizeSp * 1.1f).sp,
+                        textAlign = TextAlign.Center,
+                        color = Color(style.highlightColorHex)
+                    )
+                )
+                val artistRes = if (project.artist.isNotBlank()) {
+                    textMeasurer.measure(
+                        text = project.artist,
+                        constraints = Constraints(maxWidth = maxIntroW),
+                        style = TextStyle(
+                            fontFamily = fontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = (style.fontSizeSp * 0.72f).sp,
+                            textAlign = TextAlign.Center,
+                            color = Color(style.baseColorHex)
+                        )
+                    )
+                } else null
+                val blockH = titleRes.size.height + (artistRes?.let { it.size.height + 14f } ?: 0f)
+                val startY = ((h - blockH) / 2f).coerceAtLeast(16f)
+                drawText(
+                    textLayoutResult = titleRes,
+                    topLeft = Offset(((w - titleRes.size.width) / 2f).coerceAtLeast(8f), startY)
+                )
+                if (artistRes != null) {
+                    drawText(
+                        textLayoutResult = artistRes,
+                        topLeft = Offset(((w - artistRes.size.width) / 2f).coerceAtLeast(8f), startY + titleRes.size.height + 14f)
+                    )
+                }
+                return@Canvas
+            }
+
+            if (introWindow.preRollSecondsLeft > 0) {
+                val cueRes = textMeasurer.measure(
+                    text = "Prepárate • ${introWindow.preRollSecondsLeft}s",
+                    style = TextStyle(
+                        fontFamily = fontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = (style.fontSizeSp * 0.56f).coerceIn(11f, 18f).sp,
                         color = Color(style.highlightColorHex)
                     )
                 )
                 drawText(
-                    textLayoutResult = titleRes,
-                    topLeft = Offset((w - titleRes.size.width) / 2f, h * 0.42f)
+                    textLayoutResult = cueRes,
+                    topLeft = Offset((w - cueRes.size.width) / 2f, (h * 0.12f).coerceAtLeast(12f))
                 )
-                if (project.artist.isNotBlank()) {
-                    val artistRes = textMeasurer.measure(
-                        text = project.artist,
-                        style = TextStyle(
-                            fontFamily = fontFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = (style.fontSizeSp * 0.7f).sp,
-                            color = Color(style.baseColorHex)
-                        )
-                    )
-                    drawText(
-                        textLayoutResult = artistRes,
-                        topLeft = Offset((w - artistRes.size.width) / 2f, h * 0.42f + titleRes.size.height + 14f)
-                    )
-                }
-                return@Canvas
             }
 
             // 3. Synchronized Lyrics

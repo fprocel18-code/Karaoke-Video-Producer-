@@ -47,6 +47,11 @@ enum class VideoBackgroundMode(val displayName: String) {
     VIDEO_LOOP("Vídeo en bucle")
 }
 
+enum class IntroTimingMode(val displayName: String) {
+    BEFORE_FIRST_LYRIC("Antes de la 1.ª letra"),
+    FIXED_DURATION("Momento exacto")
+}
+
 enum class AspectRatioPreset(
     val label: String,
     val ratioWidth: Int,
@@ -95,7 +100,8 @@ data class LyricWord(
     val text: String,
     val startMs: Long,
     val endMs: Long,
-    val isSynced: Boolean = true
+    val isSynced: Boolean = true,
+    val endLocked: Boolean = false
 )
 
 data class LyricLine(
@@ -201,6 +207,8 @@ data class VideoComposerConfig(
     val loopVideo: Boolean = true,
     val showCoverIntro: Boolean = true,
     val coverDurationMs: Long = 3500L,
+    val introTimingMode: IntroTimingMode = IntroTimingMode.BEFORE_FIRST_LYRIC,
+    val introLeadBeforeLyricsMs: Long = 4000L,
     val aspectRatio: AspectRatioPreset = AspectRatioPreset.RATIO_16_9,
     val resolution: VideoResolutionPreset = VideoResolutionPreset.HD_720,
     val fps: Int = 30

@@ -22,6 +22,7 @@ object ProjectJsonSerializer {
                         put("startMs", w.startMs)
                         put("endMs", w.endMs)
                         put("isSynced", w.isSynced)
+                        put("endLocked", w.endLocked)
                     })
                 }
                 put("words", wordsArr)
@@ -49,7 +50,8 @@ object ProjectJsonSerializer {
                             text = wo.optString("text"),
                             startMs = sMs,
                             endMs = eMs,
-                            isSynced = synced
+                            isSynced = synced,
+                            endLocked = wo.optBoolean("endLocked", false)
                         )
                     }
                 } else emptyList()
@@ -183,6 +185,8 @@ object ProjectJsonSerializer {
         put("loopVideo", v.loopVideo)
         put("showCoverIntro", v.showCoverIntro)
         put("coverDurationMs", v.coverDurationMs)
+        put("introTimingMode", v.introTimingMode.name)
+        put("introLeadBeforeLyricsMs", v.introLeadBeforeLyricsMs)
         put("aspectRatio", v.aspectRatio.name)
         put("resolution", v.resolution.name)
         put("fps", v.fps)
@@ -201,6 +205,8 @@ object ProjectJsonSerializer {
                 loopVideo = o.optBoolean("loopVideo", true),
                 showCoverIntro = o.optBoolean("showCoverIntro", true),
                 coverDurationMs = o.optLong("coverDurationMs", 3500L),
+                introTimingMode = runCatching { IntroTimingMode.valueOf(o.optString("introTimingMode")) }.getOrDefault(IntroTimingMode.BEFORE_FIRST_LYRIC),
+                introLeadBeforeLyricsMs = o.optLong("introLeadBeforeLyricsMs", 4000L),
                 aspectRatio = runCatching { AspectRatioPreset.valueOf(o.optString("aspectRatio")) }.getOrDefault(AspectRatioPreset.RATIO_16_9),
                 resolution = runCatching { VideoResolutionPreset.valueOf(o.optString("resolution")) }.getOrDefault(VideoResolutionPreset.HD_720),
                 fps = o.optInt("fps", 30)

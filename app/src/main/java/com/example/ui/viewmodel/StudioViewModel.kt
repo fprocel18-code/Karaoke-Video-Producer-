@@ -33,10 +33,9 @@ import kotlin.math.min
 
 enum class StudioTab(val label: String) {
     AUDIO("Audio"),
-    LYRICS("Letras"),
+    LYRICS("Letra"),
     SYNC_PRO("Sync Pro"),
     WORDS("Palabras"),
-    SEARCH("Buscar"),
     VIDEO("Vídeo"),
     EXPORT("Exportar")
 }
@@ -359,6 +358,16 @@ class StudioViewModel(
         viewModelScope.launch {
             repository.saveProject(updated)
             showMessage("Proyecto renombrado")
+        }
+    }
+
+    fun updateSongTitleAndArtist(title: String, artist: String) {
+        val cleanTitle = title.trim()
+        val cleanArtist = artist.trim()
+        updateAndPersistActiveProject { proj ->
+            val nextName = cleanTitle.ifBlank { proj.name }
+            audioEngine.updateTrackMetadata(nextName, cleanArtist)
+            proj.copy(name = nextName, artist = cleanArtist)
         }
     }
 
@@ -946,7 +955,16 @@ class StudioViewModel(
         showMessage("Marcas de tiempo borradas. Letras listas para empezar desde cero.")
     }
 
-    fun updateWordTiming(lineId: String, wordId: String, newText: String, startMs: Long, endMs: Long) {
+    fun updateWordTiming(
+        lineId: String,
+        wordId: String,
+        newText: String,
+        startMs: Long,
+        endMs: Long,
+        endLocked: Boolean? = null
+    ) {
+        val safeStart = max(0L, startMs)
+        val safeEnd = max(safeStart + 80L, endMs)
         updateAndPersistActiveProject { proj ->
             proj.copy(
                 lyrics = proj.lyrics.map { line ->
@@ -955,12 +973,22 @@ class StudioViewModel(
                         val updatedWords = line.words.map { w ->
                             if (w.id == wordId) w.copy(
                                 text = newText.trim().ifBlank { w.text },
-                                startMs = max(0L, startMs),
-                                endMs = max(startMs + 80L, endMs)
+                                startMs = safeStart,
+                                endMs = safeEnd,
+                                isSynced = true,
+                                endLocked = endLocked ?: w.endLocked
                             ) else w
                         }
+                        val nextStart = if (line.startMs == 0L && line.endMs == 0L) {
+                            updatedWords.minOfOrNull { it.startMs } ?: 0L
+                        } else {
+                            min(line.startMs, updatedWords.minOfOrNull { it.startMs } ?: line.startMs)
+                        }
+                        val nextEnd = max(line.endMs, updatedWords.maxOfOrNull { it.endMs } ?: line.endMs)
                         line.copy(
                             text = updatedWords.joinToString(" ") { it.text },
+                            startMs = nextStart,
+                            endMs = nextEnd,
                             words = updatedWords
                         )
                     }

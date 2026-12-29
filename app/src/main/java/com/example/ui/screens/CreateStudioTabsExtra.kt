@@ -73,11 +73,11 @@ fun WordByWordSyncTab(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Real-time word-by-word interpolation monitor
+        // Real-time word-by-word interpolation monitor (compact for precision editing)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(145.dp)
+                .height(126.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .border(1.dp, StudioOutline, RoundedCornerShape(16.dp))
         ) {
@@ -86,32 +86,44 @@ fun WordByWordSyncTab(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedButton(
-                onClick = { viewModel.autoDistributeAllWords() },
-                modifier = Modifier.weight(1f).testTag("words_auto_distribute_btn")
-            ) {
-                Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Auto-distribuir", maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            OutlinedButton(
-                onClick = { showResetTimestampsConfirm = true },
-                enabled = lines.isNotEmpty(),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioCoral),
-                modifier = Modifier.testTag("words_reset_all_timestamps_btn")
-            ) {
-                Icon(Icons.Default.DeleteSweep, contentDescription = "Borrar marcas de tiempo", modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Borrar marcas", maxLines = 1)
+            Text(
+                text = "Ajuste fino en ms • En vivo usa Sync Pro",
+                style = MaterialTheme.typography.labelMedium,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = { viewModel.autoDistributeAllWords() },
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier.testTag("words_auto_distribute_btn")
+                ) {
+                    Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Auto", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { showResetTimestampsConfirm = true },
+                    enabled = lines.isNotEmpty(),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioCoral),
+                    modifier = Modifier.testTag("words_reset_all_timestamps_btn")
+                ) {
+                    Icon(Icons.Default.DeleteSweep, contentDescription = "Borrar marcas de tiempo", modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Borrar marcas", maxLines = 1)
+                }
             }
         }
 
         if (selectedLine == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Añade líneas de letra en la pestaña Letras primero.", color = TextSecondary)
+                Text("Añade líneas de letra en la pestaña Letra primero.", color = TextSecondary)
             }
         } else {
             val words = if (selectedLine.words.isNotEmpty()) {
@@ -138,21 +150,7 @@ fun WordByWordSyncTab(
                 }
             }
 
-            // Live Word Stamp button
-            Button(
-                onClick = {
-                    viewModel.stampCurrentWordInLiveMode(selectedLine.id)
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = VividViolet),
-                modifier = Modifier.fillMaxWidth().height(52.dp).testTag("stamp_word_live_btn")
-            ) {
-                val curWord = words.getOrNull(uiState.liveSyncWordIndex)?.text ?: "Siguiente"
-                Icon(Icons.Default.TouchApp, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("MARCAR PALABRA: \"$curWord\" (${LyricParsers.formatLrcTime(audioState.positionMs)})")
-            }
-
-            // Words list for fine-tuning
+            // Words list for precision millisecond fine-tuning
             LazyColumn(
                 state = wordsListState,
                 modifier = Modifier.weight(1f),
@@ -163,6 +161,7 @@ fun WordByWordSyncTab(
                         selectedLine, wIdx, audioState.positionMs, project.globalLyricOffsetMs
                     )
                     val isWordCursor = wIdx == uiState.liveSyncWordIndex
+                    val durationMs = (word.endMs - word.startMs).coerceAtLeast(0L)
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (isWordCursor) VividViolet.copy(alpha = 0.22f) else StudioSurfaceVariant,
@@ -176,34 +175,89 @@ fun WordByWordSyncTab(
                             .clickable {
                                 viewModel.ensureLineHasWords(selectedLine.id)
                                 viewModel.setLiveSyncWordIndex(wIdx)
+                                if (word.isSynced) {
+                                    viewModel.audioEngine.seekToMs(word.startMs + project.globalLyricOffsetMs)
+                                }
                             }
+                            .testTag("word_tune_card_$wIdx")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    word.text,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = if (progress > 0f && progress < 1f) ElectricCyan else TextPrimary
-                                )
-                                Text(
-                                    "[${LyricParsers.formatLrcTime(word.startMs)} → ${LyricParsers.formatLrcTime(word.endMs)}]",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextSecondary
-                                )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            word.text,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = if (isWordCursor) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (progress > 0f && progress < 1f) ElectricCyan else TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (word.endLocked) {
+                                            Surface(
+                                                color = ElectricCyan.copy(alpha = 0.16f),
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    "Fin fijado",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = ElectricCyan,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        "[${LyricParsers.formatLrcTime(word.startMs)} → ${LyricParsers.formatLrcTime(word.endMs)}]  •  ${durationMs} ms",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        viewModel.ensureLineHasWords(selectedLine.id)
+                                        val nextStart = (word.startMs - 50L).coerceAtLeast(0L)
+                                        val nextEnd = (word.endMs - 50L).coerceAtLeast(nextStart + 80L)
+                                        viewModel.updateWordTiming(selectedLine.id, word.id, word.text, nextStart, nextEnd)
+                                    },
+                                    modifier = Modifier.testTag("word_nudge_minus_$wIdx")
+                                ) {
+                                    Icon(Icons.Default.Remove, contentDescription = "Adelantar 50 ms", modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(
+                                    onClick = {
+                                        viewModel.ensureLineHasWords(selectedLine.id)
+                                        val nextStart = word.startMs + 50L
+                                        val nextEnd = maxOf(word.endMs + 50L, nextStart + 80L)
+                                        viewModel.updateWordTiming(selectedLine.id, word.id, word.text, nextStart, nextEnd)
+                                    },
+                                    modifier = Modifier.testTag("word_nudge_plus_$wIdx")
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = "Retrasar 50 ms", modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(
+                                    onClick = {
+                                        viewModel.ensureLineHasWords(selectedLine.id)
+                                        editingWord = selectedLine.id to word
+                                    },
+                                    modifier = Modifier.testTag("word_edit_btn_$wIdx")
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Editar tiempo palabra", modifier = Modifier.size(18.dp))
+                                }
                             }
                             LinearProgressIndicator(
                                 progress = { progress },
-                                modifier = Modifier.width(72.dp).height(6.dp)
+                                modifier = Modifier.fillMaxWidth().height(4.dp)
                             )
-                            IconButton(onClick = {
-                                viewModel.ensureLineHasWords(selectedLine.id)
-                                editingWord = selectedLine.id to word
-                            }) {
-                                Icon(Icons.Default.Edit, contentDescription = "Editar tiempo palabra")
-                            }
                         }
                     }
                 }
@@ -222,36 +276,89 @@ fun WordByWordSyncTab(
         var textVal by remember(word) { mutableStateOf(word.text) }
         var startVal by remember(word) { mutableStateOf(word.startMs.toString()) }
         var endVal by remember(word) { mutableStateOf(word.endMs.toString()) }
+        var endLockedVal by remember(word) { mutableStateOf(word.endLocked) }
         AlertDialog(
             onDismissRequest = { editingWord = null },
-            title = { Text("Editar palabra") },
+            title = { Text("Ajustar palabra (ms)") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = textVal, onValueChange = { textVal = it }, label = { Text("Palabra") })
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = textVal,
+                        onValueChange = { textVal = it },
+                        label = { Text("Palabra") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = startVal,
                             onValueChange = { startVal = it.filter { c -> c.isDigit() } },
                             label = { Text("Inicio ms") },
+                            singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
                             value = endVal,
                             onValueChange = { endVal = it.filter { c -> c.isDigit() } },
                             label = { Text("Fin ms") },
+                            singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val s = ((startVal.toLongOrNull() ?: word.startMs) - 50L).coerceAtLeast(0L)
+                                startVal = s.toString()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("-50 ini", maxLines = 1) }
+                        OutlinedButton(
+                            onClick = {
+                                val s = (startVal.toLongOrNull() ?: word.startMs) + 50L
+                                startVal = s.toString()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("+50 ini", maxLines = 1) }
+                        OutlinedButton(
+                            onClick = {
+                                val e = ((endVal.toLongOrNull() ?: word.endMs) - 50L).coerceAtLeast(0L)
+                                endVal = e.toString()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("-50 fin", maxLines = 1) }
+                        OutlinedButton(
+                            onClick = {
+                                val e = (endVal.toLongOrNull() ?: word.endMs) + 50L
+                                endVal = e.toString()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("+50 fin", maxLines = 1) }
+                    }
+                    FilterChip(
+                        selected = endLockedVal,
+                        onClick = { endLockedVal = !endLockedVal },
+                        label = { Text("Fin fijado (evitar alargamiento)") },
+                        leadingIcon = {
+                            if (endLockedVal) {
+                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    )
                 }
             },
             confirmButton = {
                 Button(onClick = {
                     viewModel.updateWordTiming(
-                        lineId,
-                        word.id,
-                        textVal,
-                        startVal.toLongOrNull() ?: word.startMs,
-                        endVal.toLongOrNull() ?: word.endMs
+                        lineId = lineId,
+                        wordId = word.id,
+                        newText = textVal,
+                        startMs = startVal.toLongOrNull() ?: word.startMs,
+                        endMs = endVal.toLongOrNull() ?: word.endMs,
+                        endLocked = endLockedVal
                     )
                     editingWord = null
                 }) { Text("Guardar") }
@@ -474,17 +581,198 @@ fun VideoComposerTab(
     val style = project.playerStyle
     val colorSwatches = listOf(0xFF0F172A, 0xFF3B0764, 0xFF1E3A8A, 0xFF064E3B, 0xFF4C0519, 0xFF000000)
 
+    var titleInput by remember(project.id, project.name) { mutableStateOf(project.name) }
+    var artistInput by remember(project.id, project.artist) { mutableStateOf(project.artist) }
+    val previewProject = remember(project, titleInput, artistInput) {
+        project.copy(
+            name = titleInput.ifBlank { project.name },
+            artist = artistInput
+        )
+    }
+    val introInfo = remember(previewProject, audioState.positionMs) {
+        LyricParsers.resolveIntroWindow(previewProject, audioState.positionMs)
+    }
+
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().testTag("video_composer_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
             KaraokeStageCanvas(
-                project = project,
+                project = previewProject,
                 positionMs = audioState.positionMs,
                 enforceAspectRatio = true
             )
+        }
+
+        // Cover Intro: Editable Song Title, Artist & Exact Transition Timing
+        item {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = StudioSurfaceVariant,
+                modifier = Modifier.fillMaxWidth().border(1.dp, StudioOutline, RoundedCornerShape(16.dp))
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Portada inicial e introducción", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Edita el título, artista y cuándo pasar a la letra.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = videoCfg.showCoverIntro,
+                            onCheckedChange = { show -> viewModel.updateVideoConfig { it.copy(showCoverIntro = show) } },
+                            modifier = Modifier.testTag("video_show_intro_switch")
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = titleInput,
+                        onValueChange = { titleInput = it },
+                        label = { Text("Título de la canción") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("video_title_input")
+                    )
+
+                    OutlinedTextField(
+                        value = artistInput,
+                        onValueChange = { artistInput = it },
+                        label = { Text("Nombre del artista") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("video_artist_input")
+                    )
+
+                    val hasMetadataChanges = titleInput.trim() != project.name || artistInput.trim() != project.artist
+                    Button(
+                        onClick = { viewModel.updateSongTitleAndArtist(titleInput, artistInput) },
+                        enabled = titleInput.isNotBlank() && hasMetadataChanges,
+                        modifier = Modifier.fillMaxWidth().testTag("video_save_title_artist_btn")
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Guardar título y artista")
+                    }
+
+                    if (videoCfg.showCoverIntro) {
+                        HorizontalDivider(color = StudioOutline)
+
+                        Text("¿Cuándo cambiar de la portada a la letra?", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(IntroTimingMode.entries) { mode ->
+                                FilterChip(
+                                    selected = videoCfg.introTimingMode == mode,
+                                    onClick = { viewModel.updateVideoConfig { it.copy(introTimingMode = mode) } },
+                                    label = { Text(mode.displayName) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("video_intro_mode_${mode.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        if (videoCfg.introTimingMode == IntroTimingMode.BEFORE_FIRST_LYRIC) {
+                            val leadSec = videoCfg.introLeadBeforeLyricsMs / 1000f
+                            Text(
+                                "Segundos antes de la primera letra para prepararse",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(listOf(2, 3, 4, 5, 6, 8)) { sec ->
+                                    val targetMs = sec * 1000L
+                                    FilterChip(
+                                        selected = videoCfg.introLeadBeforeLyricsMs == targetMs,
+                                        onClick = {
+                                            viewModel.updateVideoConfig { it.copy(introLeadBeforeLyricsMs = targetMs) }
+                                        },
+                                        label = { Text("${sec}s") },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("video_intro_lead_${sec}s")
+                                    )
+                                }
+                            }
+                            StudioSliderRow(
+                                label = "Anticipación",
+                                valueText = "${"%.1f".format(leadSec)} s",
+                                value = leadSec.coerceIn(0f, 12f),
+                                valueRange = 0f..12f,
+                                onValueChange = { nextSec ->
+                                    val snappedMs = kotlin.math.round(nextSec * 2f).toLong() * 500L
+                                    viewModel.updateVideoConfig { it.copy(introLeadBeforeLyricsMs = snappedMs.coerceIn(0L, 12_000L)) }
+                                }
+                            )
+                        } else {
+                            val fixedSec = videoCfg.coverDurationMs / 1000f
+                            Text(
+                                "Duración exacta desde el inicio del vídeo",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(listOf(2, 3, 4, 5, 8, 10)) { sec ->
+                                    val targetMs = sec * 1000L
+                                    FilterChip(
+                                        selected = videoCfg.coverDurationMs == targetMs,
+                                        onClick = {
+                                            viewModel.updateVideoConfig { it.copy(coverDurationMs = targetMs) }
+                                        },
+                                        label = { Text("${sec}s") },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("video_intro_fixed_${sec}s")
+                                    )
+                                }
+                            }
+                            StudioSliderRow(
+                                label = "Duración portada",
+                                valueText = "${"%.1f".format(fixedSec)} s",
+                                value = fixedSec.coerceIn(1f, 20f),
+                                valueRange = 1f..20f,
+                                onValueChange = { nextSec ->
+                                    val snappedMs = kotlin.math.round(nextSec * 2f).toLong() * 500L
+                                    viewModel.updateVideoConfig { it.copy(coverDurationMs = snappedMs.coerceIn(1000L, 20_000L)) }
+                                }
+                            )
+                        }
+
+                        val summaryText = if (introInfo.firstLyricStartMs != null) {
+                            "Cambio a letra en ${LyricParsers.formatLrcTime(introInfo.coverEndMs)} • 1.ª letra en ${LyricParsers.formatLrcTime(introInfo.firstLyricStartMs)}"
+                        } else {
+                            "Sin letras sincronizadas aún • Duración provisional: ${LyricParsers.formatLrcTime(videoCfg.coverDurationMs)}"
+                        }
+                        Text(
+                            text = summaryText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ElectricCyan,
+                            modifier = Modifier.testTag("video_intro_summary_text")
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { viewModel.audioEngine.seekToMs(project.trimStartMs) },
+                                modifier = Modifier.weight(1f).testTag("video_preview_intro_btn")
+                            ) {
+                                Text("Ver portada")
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.audioEngine.seekToMs(introInfo.coverEndMs) },
+                                modifier = Modifier.weight(1f).testTag("video_preview_switch_btn")
+                            ) {
+                                Text("Ver cambio")
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         item {
@@ -554,18 +842,6 @@ fun VideoComposerTab(
                                     }
                             )
                         }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Mostrar portada inicial", style = MaterialTheme.typography.bodyMedium)
-                        Switch(
-                            checked = videoCfg.showCoverIntro,
-                            onCheckedChange = { show -> viewModel.updateVideoConfig { it.copy(showCoverIntro = show) } }
-                        )
                     }
                 }
             }
@@ -652,9 +928,15 @@ fun ExportStudioTab(
     viewModel: StudioViewModel,
     onSaveLyricsToUri: (ExportFormat) -> Unit,
     onSaveHeavyExportToUri: (ExportFormat) -> Unit,
-    onShareFile: (String, String) -> Unit
+    onShareFile: (String, String) -> Unit,
+    onConfigureVideo: () -> Unit = {}
 ) {
     val exp = uiState.exportProgress
+    val mp4Format = uiState.availableExportFormats.firstOrNull { it == ExportFormat.MP4_VIDEO }
+    val audioFormats = uiState.availableExportFormats.filter { it.isHeavyProcessing && it != ExportFormat.MP4_VIDEO }
+    val lyricFormats = uiState.availableExportFormats.filter { !it.isHeavyProcessing }
+    val vCfg = project.videoConfig
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -712,11 +994,152 @@ fun ExportStudioTab(
             }
         }
 
-        // Lyrics Formats
+        // Priority #1: MP4 Video Karaoke Export Hero Card
+        if (mp4Format != null) {
+            item {
+                val introSummary = when {
+                    !vCfg.showCoverIntro -> "Sin portada inicial"
+                    vCfg.introTimingMode == IntroTimingMode.BEFORE_FIRST_LYRIC ->
+                        "Intro ${(vCfg.introLeadBeforeLyricsMs / 1000L)}s antes de la letra"
+                    else -> "Portada fija ${(vCfg.coverDurationMs / 1000L)}s"
+                }
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = ElectricBlue.copy(alpha = 0.14f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.5.dp, ElectricCyan, RoundedCornerShape(18.dp))
+                        .testTag("export_mp4_priority_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MovieCreation,
+                                    contentDescription = null,
+                                    tint = ElectricCyan,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                                Text(
+                                    text = mp4Format.title,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(
+                                color = ElectricCyan.copy(alpha = 0.22f),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = "PRIORIDAD",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ElectricCyan,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "${vCfg.resolution.label} • ${vCfg.aspectRatio.label} • ${vCfg.fps} fps • $introSummary",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { onSaveHeavyExportToUri(mp4Format) },
+                                enabled = !exp.isRunning,
+                                colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
+                                modifier = Modifier
+                                    .weight(1.35f)
+                                    .height(48.dp)
+                                    .testTag("export_save_${mp4Format.name.lowercase()}")
+                            ) {
+                                Icon(Icons.Default.VideoFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Guardar MP4", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.startHeavyExport(mp4Format, saveToUri = null) },
+                                enabled = !exp.isRunning,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("export_generate_${mp4Format.name.lowercase()}")
+                            ) {
+                                Text("Generar", maxLines = 1)
+                            }
+                        }
+                        TextButton(
+                            onClick = onConfigureVideo,
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .testTag("export_configure_video_btn")
+                        ) {
+                            Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Configurar vídeo y portada")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Priority #2: Audio Formats
+        if (audioFormats.isNotEmpty()) {
+            item {
+                Text("Exportar audio", style = MaterialTheme.typography.titleMedium, color = ElectricCyan)
+            }
+            items(audioFormats, key = { it.name }) { fmt ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = StudioSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().border(1.dp, StudioOutline, RoundedCornerShape(14.dp))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(fmt.title, style = MaterialTheme.typography.titleMedium)
+                            Text("Formato real compatible con el dispositivo (.${fmt.extension})", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
+                                onClick = { viewModel.startHeavyExport(fmt, saveToUri = null) },
+                                enabled = !exp.isRunning
+                            ) { Text("Generar") }
+                            Button(
+                                onClick = { onSaveHeavyExportToUri(fmt) },
+                                enabled = !exp.isRunning,
+                                modifier = Modifier.testTag("export_save_${fmt.name.lowercase()}")
+                            ) { Text("Guardar") }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Priority #3: Lyrics Formats
         item {
             Text("Exportar letras sincronizadas", style = MaterialTheme.typography.titleMedium, color = VividViolet)
         }
-        val lyricFormats = uiState.availableExportFormats.filter { !it.isHeavyProcessing }
         items(lyricFormats, key = { it.name }) { fmt ->
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -737,41 +1160,6 @@ fun ExportStudioTab(
                         enabled = project.lyrics.isNotEmpty(),
                         modifier = Modifier.testTag("export_btn_${fmt.name.lowercase()}")
                     ) { Text("Guardar") }
-                }
-            }
-        }
-
-        // Audio & Video Heavy Formats (Filtered by device capabilities)
-        item {
-            Text("Exportar audio y vídeo karaoke", style = MaterialTheme.typography.titleMedium, color = ElectricCyan)
-        }
-        val mediaFormats = uiState.availableExportFormats.filter { it.isHeavyProcessing }
-        items(mediaFormats, key = { it.name }) { fmt ->
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = StudioSurfaceVariant,
-                modifier = Modifier.fillMaxWidth().border(1.dp, StudioOutline, RoundedCornerShape(14.dp))
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(fmt.title, style = MaterialTheme.typography.titleMedium)
-                        Text("Formato real compatible con el dispositivo (.${fmt.extension})", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(
-                            onClick = { viewModel.startHeavyExport(fmt, saveToUri = null) },
-                            enabled = !exp.isRunning
-                        ) { Text("Generar") }
-                        Button(
-                            onClick = { onSaveHeavyExportToUri(fmt) },
-                            enabled = !exp.isRunning,
-                            modifier = Modifier.testTag("export_save_${fmt.name.lowercase()}")
-                        ) { Text("Guardar") }
-                    }
                 }
             }
         }

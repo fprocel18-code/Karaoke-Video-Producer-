@@ -53,6 +53,7 @@ data class ManualSyncState(
     val previewWordsBefore: Int = 2,
     val previewWordsAfter: Int = 1,
     val adjustStepMs: Long = 50L,
+    val lastMarkedWordLabel: String? = null,
     val diagnostics: SyncDiagnosticReport = SyncDiagnosticReport()
 ) {
     val progressFraction: Float
@@ -85,6 +86,7 @@ class ManualSyncEngine(
     private var isSpaceKeyHeld = false
     private var holdStartCursor: WordCursor? = null
     private var holdStartTimestampMs: Long = 0L
+    private var lastStampedCursor: WordCursor? = null
 
     fun loadProjectLyrics(rawLines: List<LyricLine>, savedCursor: WordCursor? = null) {
         val tokenized = normalizeLinesWithWords(rawLines)
@@ -92,6 +94,7 @@ class ManualSyncEngine(
         redoStack.clear()
         isSpaceKeyHeld = false
         holdStartCursor = null
+        lastStampedCursor = null
 
         val initialCursor = clampCursor(tokenized, savedCursor ?: findFirstUnsyncedOrStart(tokenized))
         val report = computeDiagnostics(tokenized)
@@ -112,6 +115,7 @@ class ManualSyncEngine(
             canRedo = false,
             undoDepth = 0,
             redoDepth = 0,
+            lastMarkedWordLabel = resolveClosableWordText(tokenized, initialCursor),
             diagnostics = report
         )
     }
@@ -233,8 +237,13 @@ class ManualSyncEngine(
     }
 
     fun selectCursor(lineIndex: Int, wordIndex: Int) {
-        val clamped = clampCursor(_state.value.lines, WordCursor(lineIndex, wordIndex))
-        _state.value = _state.value.copy(cursor = clamped)
+        val lines = _state.value.lines
+        val clamped = clampCursor(lines, WordCursor(lineIndex, wordIndex))
+        lastStampedCursor = null
+        _state.value = _state.value.copy(
+            cursor = clamped,
+            lastMarkedWordLabel = resolveClosableWordText(lines, clamped)
+        )
         onCursorChanged(clamped)
     }
 
@@ -306,14 +315,15 @@ class ManualSyncEngine(
 
         pushUndoSnapshot()
 
-        // Close previous synced word seamlessly if earlier in timeline
+        // Close previous synced word seamlessly unless user explicitly locked its end via FIN DE MARCA
         val prevRef = previousWordRef(lines, target)
         if (prevRef != null) {
             val prevLine = lines[prevRef.lineIndex]
             val prevWords = prevLine.words.toMutableList()
             val pw = prevWords[prevRef.wordIndex]
             if (pw.isSynced) {
-                val closedEnd = max(pw.startMs + 60L, correctedStartMs)
+                val safeTargetEnd = max(pw.startMs + 60L, correctedStartMs)
+                val closedEnd = if (pw.endLocked) min(pw.endMs, safeTargetEnd) else safeTargetEnd
                 prevWords[prevRef.wordIndex] = pw.copy(endMs = closedEnd)
                 lines[prevRef.lineIndex] = recomputeLineBounds(prevLine.copy(words = prevWords))
             }
@@ -335,9 +345,11 @@ class ManualSyncEngine(
         updatedLineWords[target.wordIndex] = currentWord.copy(
             startMs = correctedStartMs,
             endMs = defaultEnd,
-            isSynced = true
+            isSynced = true,
+            endLocked = false
         )
         lines[target.lineIndex] = recomputeLineBounds(lines[target.lineIndex].copy(words = updatedLineWords))
+        lastStampedCursor = target
 
         val nextCursor = nextWordRef(lines, target) ?: target
         val allDone = isAllSynced(lines)
@@ -350,6 +362,55 @@ class ManualSyncEngine(
             holding = false,
             note = "Palabra \"${currentWord.text}\" -> ${LyricParsers.formatLrcTime(correctedStartMs)}"
         )
+    }
+
+    /**
+     * Stamps an explicit end timestamp ([endMs]) on the most recently marked word (typically the last word
+     * of a phrase before a musical pause) and locks it so the next phrase's start tap won't stretch it.
+     * Does NOT advance the cursor so the next MARCAR tap cleanly marks the upcoming word.
+     */
+    fun markEndOfCurrentWord(): Boolean {
+        val cur = _state.value
+        if (cur.lines.isEmpty()) return false
+        if (cur.holdingActiveWord) {
+            finalizeHeldWord(computeCorrectedTime(clock.currentPositionMs()))
+            return true
+        }
+        val targetRef = resolveTargetWordToClose(cur.lines, cur.cursor) ?: return false
+        val targetLine = cur.lines.getOrNull(targetRef.lineIndex) ?: return false
+        val targetWord = targetLine.words.getOrNull(targetRef.wordIndex) ?: return false
+
+        val correctedEndMs = computeCorrectedTime(clock.currentPositionMs())
+        val safeEnd = max(targetWord.startMs + 60L, correctedEndMs)
+        val nextRef = nextWordRef(cur.lines, targetRef)
+        val nextSyncedStart = nextRef?.let { nr ->
+            cur.lines[nr.lineIndex].words[nr.wordIndex].takeIf { it.isSynced }?.startMs
+        }
+        val finalEnd = if (nextSyncedStart != null && nextSyncedStart > targetWord.startMs + 60L) {
+            min(safeEnd, nextSyncedStart)
+        } else {
+            safeEnd
+        }
+
+        pushUndoSnapshot()
+        val newLines = cur.lines.map { it.copy(words = it.words.toList()) }.toMutableList()
+        val updatedWords = targetLine.words.toMutableList()
+        updatedWords[targetRef.wordIndex] = targetWord.copy(
+            endMs = finalEnd,
+            isSynced = true,
+            endLocked = true
+        )
+        newLines[targetRef.lineIndex] = recomputeLineBounds(targetLine.copy(words = updatedWords))
+        lastStampedCursor = targetRef
+
+        commitState(
+            lines = newLines,
+            cursor = cur.cursor,
+            engineState = if (isAllSynced(newLines)) SyncEngineState.COMPLETED else cur.engineState,
+            holding = false,
+            note = "Fin de \"${targetWord.text}\" -> ${LyricParsers.formatLrcTime(finalEnd)}"
+        )
+        return true
     }
 
     private fun startHoldForCurrentWord(correctedStartMs: Long) {
@@ -420,8 +481,9 @@ class ManualSyncEngine(
             rawEnd
         }
 
-        words[target.wordIndex] = w.copy(endMs = cappedEnd, isSynced = true)
+        words[target.wordIndex] = w.copy(endMs = cappedEnd, isSynced = true, endLocked = true)
         lines[target.lineIndex] = recomputeLineBounds(line.copy(words = words))
+        lastStampedCursor = target
 
         val nextCursor = nextRef ?: target
         val allDone = isAllSynced(lines)
@@ -442,6 +504,7 @@ class ManualSyncEngine(
         redoStack.addLast(SyncSnapshot(cur.lines, cur.cursor, cur.engineState))
         isSpaceKeyHeld = false
         holdStartCursor = null
+        lastStampedCursor = null
 
         val report = computeDiagnostics(snap.lines)
         val restoredState = if (clock.isPlaying() && cur.isActive) {
@@ -460,6 +523,7 @@ class ManualSyncEngine(
             canRedo = redoStack.isNotEmpty(),
             undoDepth = undoStack.size,
             redoDepth = redoStack.size,
+            lastMarkedWordLabel = resolveClosableWordText(snap.lines, snap.cursor),
             diagnostics = report,
             lastTransitionNote = "Deshecha última operación"
         )
@@ -474,6 +538,7 @@ class ManualSyncEngine(
         undoStack.addLast(SyncSnapshot(cur.lines, cur.cursor, cur.engineState))
         isSpaceKeyHeld = false
         holdStartCursor = null
+        lastStampedCursor = null
 
         val report = computeDiagnostics(snap.lines)
         val nextState = when {
@@ -491,6 +556,7 @@ class ManualSyncEngine(
             canRedo = redoStack.isNotEmpty(),
             undoDepth = undoStack.size,
             redoDepth = redoStack.size,
+            lastMarkedWordLabel = resolveClosableWordText(snap.lines, snap.cursor),
             diagnostics = report,
             lastTransitionNote = "Rehecha operación"
         )
@@ -511,11 +577,12 @@ class ManualSyncEngine(
         clock.seekToMs(targetMs)
 
         var firstCleared: WordCursor? = null
+        lastStampedCursor = null
         val newLines = cur.lines.mapIndexed { lIdx, line ->
             val updatedWords = line.words.mapIndexed { wIdx, word ->
                 if (word.isSynced && word.startMs in targetMs..beforeMs) {
                     if (firstCleared == null) firstCleared = WordCursor(lIdx, wIdx)
-                    word.copy(startMs = 0L, endMs = 0L, isSynced = false)
+                    word.copy(startMs = 0L, endMs = 0L, isSynced = false, endLocked = false)
                 } else word
             }
             recomputeLineBounds(line.copy(words = updatedWords))
@@ -546,6 +613,7 @@ class ManualSyncEngine(
                 }
             }
         }
+        lastStampedCursor = lastSynced
         val resumeCursor = if (lastSynced == null) {
             WordCursor(0, 0)
         } else {
@@ -557,6 +625,7 @@ class ManualSyncEngine(
             cursor = resumeCursor,
             isActive = true,
             engineState = if (clock.isPlaying()) SyncEngineState.SYNCING else SyncEngineState.IDLE,
+            lastMarkedWordLabel = resolveClosableWordText(lines, resumeCursor),
             lastTransitionNote = "Continuando desde última palabra sincronizada"
         )
         onCursorChanged(resumeCursor)
@@ -566,11 +635,12 @@ class ManualSyncEngine(
     fun resetFromSelectedWord(lineIndex: Int, wordIndex: Int) {
         val cur = _state.value
         val anchor = clampCursor(cur.lines, WordCursor(lineIndex, wordIndex))
+        lastStampedCursor = null
         pushUndoSnapshot()
         val newLines = cur.lines.mapIndexed { lIdx, line ->
             val updatedWords = line.words.mapIndexed { wIdx, word ->
                 val shouldReset = lIdx > anchor.lineIndex || (lIdx == anchor.lineIndex && wIdx >= anchor.wordIndex)
-                if (shouldReset) word.copy(startMs = 0L, endMs = 0L, isSynced = false) else word
+                if (shouldReset) word.copy(startMs = 0L, endMs = 0L, isSynced = false, endLocked = false) else word
             }
             recomputeLineBounds(line.copy(words = updatedWords))
         }
@@ -586,11 +656,12 @@ class ManualSyncEngine(
     fun resetCurrentLine(lineIndex: Int = _state.value.cursor.lineIndex) {
         val cur = _state.value
         if (lineIndex !in cur.lines.indices) return
+        lastStampedCursor = null
         pushUndoSnapshot()
         val newLines = cur.lines.mapIndexed { lIdx, line ->
             if (lIdx != lineIndex) line
             else {
-                val cleared = line.words.map { it.copy(startMs = 0L, endMs = 0L, isSynced = false) }
+                val cleared = line.words.map { it.copy(startMs = 0L, endMs = 0L, isSynced = false, endLocked = false) }
                 recomputeLineBounds(line.copy(words = cleared))
             }
         }
@@ -612,10 +683,11 @@ class ManualSyncEngine(
     fun resetAllTimestamps() {
         val cur = _state.value
         if (cur.lines.isEmpty()) return
+        lastStampedCursor = null
         pushUndoSnapshot()
         val clearedLines = cur.lines.map { line ->
             val clearedWords = line.words.map { w ->
-                w.copy(startMs = 0L, endMs = 0L, isSynced = false)
+                w.copy(startMs = 0L, endMs = 0L, isSynced = false, endLocked = false)
             }
             line.copy(startMs = 0L, endMs = 0L, words = clearedWords)
         }
@@ -777,11 +849,38 @@ class ManualSyncEngine(
             canRedo = redoStack.isNotEmpty(),
             undoDepth = undoStack.size,
             redoDepth = redoStack.size,
+            lastMarkedWordLabel = resolveClosableWordText(lines, cursor),
             diagnostics = report,
             lastTransitionNote = note
         )
         onLyricsCommitted(lines)
         onCursorChanged(cursor)
+    }
+
+    private fun resolveTargetWordToClose(lines: List<LyricLine>, curCursor: WordCursor): WordCursor? {
+        lastStampedCursor?.let { ref ->
+            if (lines.getOrNull(ref.lineIndex)?.words?.getOrNull(ref.wordIndex)?.isSynced == true) {
+                return ref
+            }
+        }
+        val prevRef = previousWordRef(lines, curCursor)
+        val prevWord = prevRef?.let { lines.getOrNull(it.lineIndex)?.words?.getOrNull(it.wordIndex) }
+        val curWord = lines.getOrNull(curCursor.lineIndex)?.words?.getOrNull(curCursor.wordIndex)
+        if (prevRef != null && prevWord?.isSynced == true && curWord?.isSynced != true) {
+            return prevRef
+        }
+        if (curWord?.isSynced == true) {
+            return curCursor
+        }
+        if (prevRef != null && prevWord?.isSynced == true) {
+            return prevRef
+        }
+        return null
+    }
+
+    private fun resolveClosableWordText(lines: List<LyricLine>, curCursor: WordCursor): String? {
+        val ref = resolveTargetWordToClose(lines, curCursor) ?: return null
+        return lines.getOrNull(ref.lineIndex)?.words?.getOrNull(ref.wordIndex)?.text
     }
 
     private fun normalizeLinesWithWords(lines: List<LyricLine>): List<LyricLine> {

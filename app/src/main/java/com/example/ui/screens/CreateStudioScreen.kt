@@ -86,6 +86,11 @@ fun CreateStudioScreen(
                                     viewModel.manualSyncEngine.undo()
                                 } else false
                             }
+                            Key.E -> {
+                                if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+                                    viewModel.manualSyncEngine.markEndOfCurrentWord()
+                                } else false
+                            }
                             else -> false
                         }
                     }
@@ -154,9 +159,9 @@ fun CreateStudioScreen(
 
                 Spacer(Modifier.height(8.dp))
 
-                // 6-Tab Studio Scrollable Bar
-                ScrollableTabRow(
-                    selectedTabIndex = StudioTab.entries.indexOf(uiState.activeStudioTab),
+                // 6-Tab Minimalist Studio Bar
+                PrimaryScrollableTabRow(
+                    selectedTabIndex = StudioTab.entries.indexOf(uiState.activeStudioTab).coerceAtLeast(0),
                     containerColor = StudioSurface,
                     edgePadding = 0.dp,
                     divider = {}
@@ -229,11 +234,6 @@ fun CreateStudioScreen(
                         audioState = audioState,
                         viewModel = viewModel
                     )
-                    StudioTab.SEARCH -> SearchProvidersTab(
-                        project = project,
-                        uiState = uiState,
-                        viewModel = viewModel
-                    )
                     StudioTab.VIDEO -> VideoComposerTab(
                         project = project,
                         audioState = audioState,
@@ -247,7 +247,8 @@ fun CreateStudioScreen(
                         viewModel = viewModel,
                         onSaveLyricsToUri = onSaveLyricsToUri,
                         onSaveHeavyExportToUri = onSaveHeavyExportToUri,
-                        onShareFile = onShareFile
+                        onShareFile = onShareFile,
+                        onConfigureVideo = { viewModel.setStudioTab(StudioTab.VIDEO) }
                     )
                 }
             }
@@ -650,6 +651,7 @@ private fun AudioWaveformTab(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LyricsSyncEditorTab(
     project: KaraokeProject,
@@ -659,6 +661,7 @@ private fun LyricsSyncEditorTab(
     onImportLyrics: () -> Unit
 ) {
     var showPasteDialog by remember { mutableStateOf(false) }
+    var showSearchSheet by remember { mutableStateOf(false) }
     var showResetTimestampsConfirm by remember { mutableStateOf(false) }
     var newLineText by remember { mutableStateOf("") }
     var editingLine by remember { mutableStateOf<LyricLine?>(null) }
@@ -781,6 +784,12 @@ private fun LyricsSyncEditorTab(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         IconButton(
+                            onClick = { showSearchSheet = true },
+                            modifier = Modifier.testTag("lyrics_search_online_btn")
+                        ) {
+                            Icon(Icons.Default.Search, contentDescription = "Buscar letra online", tint = ElectricCyan)
+                        }
+                        IconButton(
                             onClick = { showResetTimestampsConfirm = true },
                             enabled = project.lyrics.isNotEmpty(),
                             modifier = Modifier.testTag("lyrics_reset_all_timestamps_btn")
@@ -897,6 +906,47 @@ private fun LyricsSyncEditorTab(
                             fontWeight = if (isPlayingActive) FontWeight.Bold else FontWeight.Normal
                         )
                     }
+                }
+            }
+        }
+    }
+
+    if (showSearchSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSearchSheet = false },
+            containerColor = StudioSurface,
+            modifier = Modifier.testTag("lyrics_search_sheet")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.86f)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Buscar letras online",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = ElectricCyan
+                    )
+                    IconButton(
+                        onClick = { showSearchSheet = false },
+                        modifier = Modifier.testTag("lyrics_search_sheet_close_btn")
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Cerrar búsqueda")
+                    }
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    SearchProvidersTab(
+                        project = project,
+                        uiState = uiState,
+                        viewModel = viewModel
+                    )
                 }
             }
         }

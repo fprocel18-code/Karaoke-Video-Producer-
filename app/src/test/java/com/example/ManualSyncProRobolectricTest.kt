@@ -7,6 +7,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.ProjectJsonSerializer
@@ -191,5 +193,152 @@ class ManualSyncProRobolectricTest {
         assertTrue(clearedLines.all { it.startMs == 0L && it.endMs == 0L })
         assertTrue(clearedLines.flatMap { it.words }.all { !it.isSynced && it.startMs == 0L && it.endMs == 0L })
         assertEquals(WordCursor(0, 0), vm.manualSyncState.value.cursor)
+    }
+
+    @Test
+    fun `split MARCAR and FIN MARCA buttons and JSON round-trip preserve endLocked and intro settings`() {
+        val original = KaraokeProject(
+            name = "Noche Estelar",
+            artist = "Duo Azul",
+            lyrics = listOf(
+                LyricLine(
+                    startMs = 10_000L,
+                    endMs = 12_500L,
+                    text = "Canta fuerte",
+                    words = listOf(
+                        com.example.model.LyricWord(text = "Canta", startMs = 10_000L, endMs = 11_000L, isSynced = true, endLocked = false),
+                        com.example.model.LyricWord(text = "fuerte", startMs = 11_000L, endMs = 12_500L, isSynced = true, endLocked = true)
+                    )
+                )
+            ),
+            videoConfig = com.example.model.VideoComposerConfig(
+                introTimingMode = com.example.model.IntroTimingMode.BEFORE_FIRST_LYRIC,
+                introLeadBeforeLyricsMs = 5_000L
+            )
+        )
+        val json = ProjectJsonSerializer.projectToExportJson(original)
+        val restored = ProjectJsonSerializer.importProjectFromJson(json)!!
+        assertTrue(restored.lyrics[0].words[1].endLocked)
+        assertFalse(restored.lyrics[0].words[0].endLocked)
+        assertEquals(com.example.model.IntroTimingMode.BEFORE_FIRST_LYRIC, restored.videoConfig.introTimingMode)
+        assertEquals(5_000L, restored.videoConfig.introLeadBeforeLyricsMs)
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("home_new_project").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodesWithTag("studio_tab_sync_pro").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        val act = composeTestRule.activity
+        val vm = androidx.lifecycle.ViewModelProvider(act)[StudioViewModel::class.java]
+        composeTestRule.runOnUiThread {
+            vm.setLyricsFromRawText("Uno dos\nTres cuatro")
+            vm.setStudioTab(StudioTab.SYNC_PRO)
+        }
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodesWithTag("sync_pro_end_mark_btn").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeTestRule.onNodeWithTag("sync_pro_space_btn").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("sync_pro_end_mark_btn").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("sync_pro_space_btn").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(WordCursor(0, 1), vm.manualSyncState.value.cursor)
+
+        composeTestRule.onNodeWithTag("sync_pro_end_mark_btn").performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(vm.manualSyncState.value.lines[0].words[0].endLocked)
+        assertEquals(WordCursor(0, 1), vm.manualSyncState.value.cursor)
+
+        // Verify Video tab exposes title, artist and intro timing controls
+        composeTestRule.runOnUiThread { vm.setStudioTab(StudioTab.VIDEO) }
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodesWithTag("video_title_input").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("video_title_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("video_artist_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("video_save_title_artist_btn").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("video_composer_list").performScrollToIndex(1)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("video_intro_lead_4s").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("video_intro_lead_5s").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(5_000L, vm.uiState.value.activeProject?.videoConfig?.introLeadBeforeLyricsMs)
+    }
+
+    @Test
+    fun `streamlined studio has 6 tabs, search sheet in Letra, collapsible Sync Pro tools, fine-tune Palabras and MP4 priority export`() {
+        assertEquals(6, StudioTab.entries.size)
+        assertFalse(StudioTab.entries.any { it.name == "SEARCH" })
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("home_new_project").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodesWithTag("studio_tab_sync_pro").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // No top-level Search tab
+        assertTrue(composeTestRule.onAllNodesWithTag("studio_tab_search").fetchSemanticsNodes().isEmpty())
+
+        val act = composeTestRule.activity
+        val vm = androidx.lifecycle.ViewModelProvider(act)[StudioViewModel::class.java]
+        composeTestRule.runOnUiThread {
+            vm.setLyricsFromRawText("[00:05.00]Hola karaoke mundo")
+            vm.setStudioTab(StudioTab.LYRICS)
+        }
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodesWithTag("lyrics_search_online_btn").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("lyrics_search_online_btn").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodesWithTag("lyrics_search_sheet").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("lyrics_search_sheet_close_btn").performClick()
+        composeTestRule.waitForIdle()
+
+        // Sync Pro tools accordion starts collapsed and expands on tap
+        composeTestRule.runOnUiThread { vm.setStudioTab(StudioTab.SYNC_PRO) }
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodesWithTag("sync_pro_tools_accordion_btn").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(composeTestRule.onAllNodesWithTag("sync_pro_undo_btn").fetchSemanticsNodes().isEmpty())
+        composeTestRule.onNodeWithTag("sync_pro_tools_accordion_btn").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodesWithTag("sync_pro_undo_btn").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("sync_pro_undo_btn").assertIsDisplayed()
+
+        // Palabras tab has no real-time stamp button, only precision tuning controls
+        composeTestRule.runOnUiThread {
+            vm.autoDistributeAllWords()
+            vm.setStudioTab(StudioTab.WORDS)
+        }
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodesWithTag("word_nudge_plus_0").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(composeTestRule.onAllNodesWithTag("stamp_word_live_btn").fetchSemanticsNodes().isEmpty())
+        val initialStart = vm.uiState.value.activeProject?.lyrics?.first()?.words?.first()?.startMs ?: 0L
+        composeTestRule.onNodeWithTag("word_nudge_plus_0").performClick()
+        composeTestRule.waitForIdle()
+        val updatedStart = vm.uiState.value.activeProject?.lyrics?.first()?.words?.first()?.startMs ?: 0L
+        assertEquals(initialStart + 50L, updatedStart)
+
+        // Export tab shows MP4 priority card if MP4 is available on the device/runtime
+        composeTestRule.runOnUiThread { vm.setStudioTab(StudioTab.EXPORT) }
+        composeTestRule.waitForIdle()
+        if (vm.uiState.value.availableExportFormats.contains(com.example.model.ExportFormat.MP4_VIDEO)) {
+            composeTestRule.onNodeWithTag("export_mp4_priority_card").assertIsDisplayed()
+            composeTestRule.onNodeWithTag("export_save_mp4_video").assertIsDisplayed()
+        }
     }
 }

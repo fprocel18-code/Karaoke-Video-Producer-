@@ -306,20 +306,41 @@ object VideoKaraokeExporter {
         paintBox.color = Color.argb((style.backgroundDimAlpha.coerceIn(0f, 0.9f) * 255).toInt(), 8, 10, 18)
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paintBox)
 
-        // 2. Cover Intro Card if within coverDurationMs
-        if (cfg.showCoverIntro && frameLocalMs < cfg.coverDurationMs) {
+        // 2. Cover Intro Card controlled by BEFORE_FIRST_LYRIC lead time or FIXED_DURATION
+        val introWindow = LyricParsers.resolveIntroWindow(project, songPosMs)
+        if (introWindow.shouldShowCover) {
             paintSub.typeface = Typeface.create(typeface, Typeface.BOLD)
             paintSub.textAlign = Paint.Align.CENTER
-            paintSub.textSize = baseFontPx * 1.25f
+            var titleSize = baseFontPx * 1.25f
+            paintSub.textSize = titleSize
+            val maxIntroWidth = width * 0.86f
+            while (paintSub.measureText(project.name) > maxIntroWidth && titleSize > baseFontPx * 0.65f) {
+                titleSize *= 0.9f
+                paintSub.textSize = titleSize
+            }
             paintSub.color = style.highlightColorHex.toInt()
-            canvas.drawText(project.name, width / 2f, height * 0.44f, paintSub)
+            canvas.drawText(project.name, width / 2f, height * 0.45f, paintSub)
 
             if (project.artist.isNotBlank()) {
-                paintSub.textSize = baseFontPx * 0.72f
+                paintSub.typeface = Typeface.create(typeface, Typeface.NORMAL)
+                var artistSize = baseFontPx * 0.72f
+                paintSub.textSize = artistSize
+                while (paintSub.measureText(project.artist) > maxIntroWidth && artistSize > baseFontPx * 0.45f) {
+                    artistSize *= 0.9f
+                    paintSub.textSize = artistSize
+                }
                 paintSub.color = style.baseColorHex.toInt()
                 canvas.drawText(project.artist, width / 2f, height * 0.56f, paintSub)
             }
             return
+        }
+
+        if (introWindow.preRollSecondsLeft > 0) {
+            paintSub.typeface = Typeface.create(typeface, Typeface.BOLD)
+            paintSub.textAlign = Paint.Align.CENTER
+            paintSub.textSize = (baseFontPx * 0.58f).coerceAtLeast(18f)
+            paintSub.color = style.highlightColorHex.toInt()
+            canvas.drawText("Prepárate • ${introWindow.preRollSecondsLeft}s", width / 2f, height * 0.14f, paintSub)
         }
 
         // 3. Synchronized Lyrics + Word-by-Word Interpolation
