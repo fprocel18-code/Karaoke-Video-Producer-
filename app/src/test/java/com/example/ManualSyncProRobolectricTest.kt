@@ -140,4 +140,56 @@ class ManualSyncProRobolectricTest {
         assertEquals(2, handle.get<Int>("live_sync_word_idx"))
         assertTrue(vm.manualSyncState.value.lines.first().words.size == 3)
     }
+
+    @Test
+    fun `mini player bar shows on syncing tabs and Borrar marcas clears timestamps keeping lyrics`() {
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("home_new_project").performClick()
+
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodesWithTag("studio_tab_words").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        val act = composeTestRule.activity
+        val vm = androidx.lifecycle.ViewModelProvider(act)[StudioViewModel::class.java]
+        composeTestRule.runOnUiThread {
+            vm.setLyricsFromRawText("[00:05.00]Primera linea prueba\n[00:10.00]Segunda linea prueba")
+        }
+        composeTestRule.waitForIdle()
+
+        // Hidden on AUDIO tab
+        assertTrue(composeTestRule.onAllNodesWithTag("studio_mini_player_bar").fetchSemanticsNodes().isEmpty())
+
+        // Visible on LYRICS tab
+        composeTestRule.runOnUiThread { vm.setStudioTab(StudioTab.LYRICS) }
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodesWithTag("studio_mini_player_bar").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("studio_mini_player_bar").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("mini_player_play_pause_btn").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("mini_player_rewind_btn").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("mini_player_slider").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("mini_player_forward_btn").assertIsDisplayed()
+
+        // Switch to WORDS tab and clear all timestamps via "Borrar marcas" dialog
+        composeTestRule.runOnUiThread { vm.setStudioTab(StudioTab.WORDS) }
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodesWithTag("words_reset_all_timestamps_btn").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("words_reset_all_timestamps_btn").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("confirm_reset_all_timestamps_btn").performClick()
+        composeTestRule.waitForIdle()
+
+        val clearedLines = vm.manualSyncState.value.lines
+        assertEquals(2, clearedLines.size)
+        assertEquals("Primera linea prueba", clearedLines[0].text)
+        assertEquals("Segunda linea prueba", clearedLines[1].text)
+        assertTrue(clearedLines.all { it.startMs == 0L && it.endMs == 0L })
+        assertTrue(clearedLines.flatMap { it.words }.all { !it.isSynced && it.startMs == 0L && it.endMs == 0L })
+        assertEquals(WordCursor(0, 0), vm.manualSyncState.value.cursor)
+    }
 }

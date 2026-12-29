@@ -42,6 +42,7 @@ fun WordByWordSyncTab(
     val lines = project.lyrics
     val selectedLine = lines.getOrNull(uiState.liveSyncLineIndex)
     var editingWord by remember { mutableStateOf<Pair<String, LyricWord>?>(null) }
+    var showResetTimestampsConfirm by remember { mutableStateOf(false) }
     val lineChipsListState = remember { androidx.compose.foundation.lazy.LazyListState() }
     val wordsListState = remember { androidx.compose.foundation.lazy.LazyListState() }
 
@@ -54,8 +55,15 @@ fun WordByWordSyncTab(
         val wordCount = selectedLine?.let {
             if (it.words.isNotEmpty()) it.words.size else LyricParsers.splitLineIntoWords(it).size
         } ?: 0
-        if (uiState.liveSyncWordIndex in 0 until wordCount) {
-            runCatching { wordsListState.animateScrollToItem(uiState.liveSyncWordIndex) }
+        val wIdx = uiState.liveSyncWordIndex
+        if (wIdx in 0 until wordCount) {
+            val info = wordsListState.layoutInfo
+            val itemInfo = info.visibleItemsInfo.firstOrNull { it.index == wIdx }
+            val threshold = if (info.viewportEndOffset > 0) (info.viewportEndOffset * 0.75f).toInt() else Int.MAX_VALUE
+            val inComfortZone = itemInfo != null && itemInfo.offset >= 0 && (itemInfo.offset + itemInfo.size) <= threshold
+            if (!inComfortZone) {
+                runCatching { wordsListState.animateScrollToItem((wIdx - 1).coerceAtLeast(0)) }
+            }
         }
     }
 
@@ -87,18 +95,17 @@ fun WordByWordSyncTab(
             ) {
                 Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Auto-distribuir palabras")
+                Text("Auto-distribuir", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            FilledIconButton(
-                onClick = {
-                    if (audioState.isPlaying) viewModel.audioEngine.pause() else viewModel.audioEngine.play()
-                },
-                modifier = Modifier.size(48.dp)
+            OutlinedButton(
+                onClick = { showResetTimestampsConfirm = true },
+                enabled = lines.isNotEmpty(),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioCoral),
+                modifier = Modifier.testTag("words_reset_all_timestamps_btn")
             ) {
-                Icon(
-                    if (audioState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = "Reproducir o pausar"
-                )
+                Icon(Icons.Default.DeleteSweep, contentDescription = "Borrar marcas de tiempo", modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Borrar marcas", maxLines = 1)
             }
         }
 
@@ -202,6 +209,13 @@ fun WordByWordSyncTab(
                 }
             }
         }
+    }
+
+    if (showResetTimestampsConfirm) {
+        ResetSyncTimestampsDialog(
+            onConfirm = { viewModel.resetAllSyncTimestamps() },
+            onDismiss = { showResetTimestampsConfirm = false }
+        )
     }
 
     editingWord?.let { (lineId, word) ->

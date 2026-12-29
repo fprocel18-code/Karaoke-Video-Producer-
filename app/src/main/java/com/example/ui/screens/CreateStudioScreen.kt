@@ -7,6 +7,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -199,57 +200,235 @@ fun CreateStudioScreen(
                 }
             }
         } else {
-            when (uiState.activeStudioTab) {
-                StudioTab.AUDIO -> AudioWaveformTab(
-                    project = project,
-                    uiState = uiState,
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when (uiState.activeStudioTab) {
+                    StudioTab.AUDIO -> AudioWaveformTab(
+                        project = project,
+                        uiState = uiState,
+                        audioState = audioState,
+                        viewModel = viewModel,
+                        onImportAudio = onImportAudio
+                    )
+                    StudioTab.LYRICS -> LyricsSyncEditorTab(
+                        project = project,
+                        uiState = uiState,
+                        audioState = audioState,
+                        viewModel = viewModel,
+                        onImportLyrics = onImportLyrics
+                    )
+                    StudioTab.SYNC_PRO -> ManualSyncProScreen(
+                        project = project,
+                        uiState = uiState,
+                        audioState = audioState,
+                        viewModel = viewModel,
+                        onImportLyrics = onImportLyrics
+                    )
+                    StudioTab.WORDS -> WordByWordSyncTab(
+                        project = project,
+                        uiState = uiState,
+                        audioState = audioState,
+                        viewModel = viewModel
+                    )
+                    StudioTab.SEARCH -> SearchProvidersTab(
+                        project = project,
+                        uiState = uiState,
+                        viewModel = viewModel
+                    )
+                    StudioTab.VIDEO -> VideoComposerTab(
+                        project = project,
+                        audioState = audioState,
+                        viewModel = viewModel,
+                        onImportPhoto = onImportPhoto,
+                        onImportVideo = onImportVideo
+                    )
+                    StudioTab.EXPORT -> ExportStudioTab(
+                        project = project,
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        onSaveLyricsToUri = onSaveLyricsToUri,
+                        onSaveHeavyExportToUri = onSaveHeavyExportToUri,
+                        onShareFile = onShareFile
+                    )
+                }
+            }
+
+            if (uiState.activeStudioTab != StudioTab.AUDIO) {
+                StudioMiniPlayerBar(
                     audioState = audioState,
-                    viewModel = viewModel,
-                    onImportAudio = onImportAudio
-                )
-                StudioTab.LYRICS -> LyricsSyncEditorTab(
-                    project = project,
-                    uiState = uiState,
-                    audioState = audioState,
-                    viewModel = viewModel,
-                    onImportLyrics = onImportLyrics
-                )
-                StudioTab.SYNC_PRO -> ManualSyncProScreen(
-                    project = project,
-                    uiState = uiState,
-                    audioState = audioState,
-                    viewModel = viewModel,
-                    onImportLyrics = onImportLyrics
-                )
-                StudioTab.WORDS -> WordByWordSyncTab(
-                    project = project,
-                    uiState = uiState,
-                    audioState = audioState,
-                    viewModel = viewModel
-                )
-                StudioTab.SEARCH -> SearchProvidersTab(
-                    project = project,
-                    uiState = uiState,
-                    viewModel = viewModel
-                )
-                StudioTab.VIDEO -> VideoComposerTab(
-                    project = project,
-                    audioState = audioState,
-                    viewModel = viewModel,
-                    onImportPhoto = onImportPhoto,
-                    onImportVideo = onImportVideo
-                )
-                StudioTab.EXPORT -> ExportStudioTab(
-                    project = project,
-                    uiState = uiState,
-                    viewModel = viewModel,
-                    onSaveLyricsToUri = onSaveLyricsToUri,
-                    onSaveHeavyExportToUri = onSaveHeavyExportToUri,
-                    onShareFile = onShareFile
+                    isDecodingAudio = uiState.isDecodingAudio,
+                    trackTitle = project.name,
+                    onPlayPause = {
+                        if (audioState.isPlaying) viewModel.audioEngine.pause() else viewModel.audioEngine.play()
+                    },
+                    onSeekMs = { viewModel.audioEngine.seekToMs(it) },
+                    onSeekRelative = { viewModel.seekRelative(it) }
                 )
             }
         }
     }
+}
+
+@Composable
+private fun StudioMiniPlayerBar(
+    audioState: AudioEngineState,
+    isDecodingAudio: Boolean,
+    trackTitle: String,
+    onPlayPause: () -> Unit,
+    onSeekMs: (Long) -> Unit,
+    onSeekRelative: (Long) -> Unit
+) {
+    val maxDur = audioState.durationMs.coerceAtLeast(1000L)
+    var isDragging by remember { mutableStateOf(false) }
+    var dragPosMs by remember { mutableFloatStateOf(audioState.positionMs.toFloat()) }
+    val displayMs = if (isDragging) dragPosMs.toLong() else audioState.positionMs
+    val canControlAudio = audioState.hasMusicLoaded || audioState.hasVoiceLoaded || audioState.durationMs > 0L
+
+    Surface(
+        color = StudioSurface,
+        tonalElevation = 6.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("studio_mini_player_bar")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = StudioOutline)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    FilledIconButton(
+                        onClick = onPlayPause,
+                        enabled = !isDecodingAudio && canControlAudio,
+                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = ElectricBlue),
+                        modifier = Modifier.size(48.dp).testTag("mini_player_play_pause_btn")
+                    ) {
+                        if (isDecodingAudio) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (audioState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (audioState.isPlaying) "Pausar reproducción" else "Reproducir canción",
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = { onSeekRelative(-5000L) },
+                        enabled = canControlAudio,
+                        modifier = Modifier.testTag("mini_player_rewind_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Replay5,
+                            contentDescription = "Retroceder 5 segundos",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    Slider(
+                        value = (if (isDragging) dragPosMs else audioState.positionMs.toFloat()).coerceIn(0f, maxDur.toFloat()),
+                        onValueChange = { nextVal ->
+                            isDragging = true
+                            dragPosMs = nextVal
+                        },
+                        onValueChangeFinished = {
+                            onSeekMs(dragPosMs.toLong())
+                            isDragging = false
+                        },
+                        valueRange = 0f..maxDur.toFloat(),
+                        enabled = canControlAudio,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("mini_player_slider")
+                    )
+
+                    IconButton(
+                        onClick = { onSeekRelative(5000L) },
+                        enabled = canControlAudio,
+                        modifier = Modifier.testTag("mini_player_forward_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Forward5,
+                            contentDescription = "Avanzar 5 segundos",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = LyricParsers.formatShortDisplay(displayMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ElectricCyan
+                    )
+                    Text(
+                        text = if (canControlAudio) trackTitle else "Sin audio cargado",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                    Text(
+                        text = LyricParsers.formatShortDisplay(audioState.durationMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ResetSyncTimestampsDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = StudioSurface,
+        title = { Text("¿Borrar todas las marcas de tiempo?") },
+        text = {
+            Text(
+                "Se conservarán todas las líneas y palabras de la letra, pero todos los tiempos volverán a 00:00.00 para empezar a sincronizar desde cero.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onConfirm()
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = StudioCoral),
+                modifier = Modifier.testTag("confirm_reset_all_timestamps_btn")
+            ) {
+                Text("Borrar marcas")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
 }
 
 @Composable
@@ -480,11 +659,40 @@ private fun LyricsSyncEditorTab(
     onImportLyrics: () -> Unit
 ) {
     var showPasteDialog by remember { mutableStateOf(false) }
+    var showResetTimestampsConfirm by remember { mutableStateOf(false) }
     var newLineText by remember { mutableStateOf("") }
     var editingLine by remember { mutableStateOf<LyricLine?>(null) }
+    val linesListState = rememberLazyListState()
 
     val activePlayIdx = remember(project.lyrics, audioState.positionMs, project.globalLyricOffsetMs) {
         LyricParsers.findActiveLineIndex(project.lyrics, audioState.positionMs, project.globalLyricOffsetMs)
+    }
+
+    LaunchedEffect(uiState.liveSyncLineIndex, project.lyrics.size) {
+        val idx = uiState.liveSyncLineIndex
+        if (idx in project.lyrics.indices) {
+            val info = linesListState.layoutInfo
+            val itemInfo = info.visibleItemsInfo.firstOrNull { it.index == idx }
+            val threshold = if (info.viewportEndOffset > 0) (info.viewportEndOffset * 0.78f).toInt() else Int.MAX_VALUE
+            val inComfortZone = itemInfo != null && itemInfo.offset >= 0 && (itemInfo.offset + itemInfo.size) <= threshold
+            if (!inComfortZone) {
+                runCatching { linesListState.animateScrollToItem((idx - 1).coerceAtLeast(0)) }
+            }
+        }
+    }
+    LaunchedEffect(activePlayIdx, audioState.isPlaying) {
+        val currentTargetUnsynced = project.lyrics.getOrNull(uiState.liveSyncLineIndex)?.let {
+            it.startMs == 0L && it.endMs == 0L
+        } ?: false
+        if (audioState.isPlaying && !currentTargetUnsynced && activePlayIdx in project.lyrics.indices && !linesListState.isScrollInProgress) {
+            val info = linesListState.layoutInfo
+            val itemInfo = info.visibleItemsInfo.firstOrNull { it.index == activePlayIdx }
+            val threshold = if (info.viewportEndOffset > 0) (info.viewportEndOffset * 0.78f).toInt() else Int.MAX_VALUE
+            val inComfortZone = itemInfo != null && itemInfo.offset >= 0 && (itemInfo.offset + itemInfo.size) <= threshold
+            if (!inComfortZone) {
+                runCatching { linesListState.animateScrollToItem((activePlayIdx - 1).coerceAtLeast(0)) }
+            }
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -550,7 +758,7 @@ private fun LyricsSyncEditorTab(
                     }
                 }
 
-                // Global Offset & Import/Paste actions
+                // Global Offset & Import/Paste/Reset actions
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -571,7 +779,14 @@ private fun LyricsSyncEditorTab(
                             contentPadding = PaddingValues(horizontal = 8.dp)
                         ) { Text("+100ms") }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        IconButton(
+                            onClick = { showResetTimestampsConfirm = true },
+                            enabled = project.lyrics.isNotEmpty(),
+                            modifier = Modifier.testTag("lyrics_reset_all_timestamps_btn")
+                        ) {
+                            Icon(Icons.Default.DeleteSweep, contentDescription = "Borrar todas las marcas de tiempo", tint = StudioCoral)
+                        }
                         IconButton(onClick = onImportLyrics, modifier = Modifier.testTag("lyrics_import_btn")) {
                             Icon(Icons.Default.FileOpen, contentDescription = "Importar LRC/SRT/TXT")
                         }
@@ -613,6 +828,7 @@ private fun LyricsSyncEditorTab(
 
         // Lines Timeline List
         LazyColumn(
+            state = linesListState,
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -684,6 +900,13 @@ private fun LyricsSyncEditorTab(
                 }
             }
         }
+    }
+
+    if (showResetTimestampsConfirm) {
+        ResetSyncTimestampsDialog(
+            onConfirm = { viewModel.resetAllSyncTimestamps() },
+            onDismiss = { showResetTimestampsConfirm = false }
+        )
     }
 
     if (showPasteDialog) {

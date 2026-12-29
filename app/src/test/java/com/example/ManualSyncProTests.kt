@@ -341,4 +341,35 @@ class ManualSyncProTests {
         assertEquals(2000L, w1.startMs)
         assertEquals(2700L, w1.endMs)
     }
+
+    @Test
+    fun `15 resetAllTimestamps clears all timestamps while preserving lyrics and supports undo`() {
+        val clock = ManualAudioClock(60_000L)
+        val engine = ManualSyncEngine(clock)
+        engine.setResponseDelay(0, enabled = false)
+        engine.loadProjectLyrics(buildSampleLines(lineCount = 2, wordsPerLine = 3))
+        engine.activateManualSyncPro(startPlayback = true)
+
+        listOf(1000L, 1800L, 2600L, 3500L).forEach { t ->
+            clock.seekToMs(t)
+            engine.onSpaceKeyDown(false); engine.onSpaceKeyUp()
+        }
+        assertEquals(4, engine.state.value.syncedWords)
+
+        engine.resetAllTimestamps()
+        val afterReset = engine.state.value
+        assertEquals(SyncEngineState.IDLE, afterReset.engineState)
+        assertEquals(WordCursor(0, 0), afterReset.cursor)
+        assertEquals(2, afterReset.lines.size)
+        assertEquals(6, afterReset.totalWords)
+        assertEquals(0, afterReset.syncedWords)
+        assertTrue(afterReset.lines.all { l -> l.startMs == 0L && l.endMs == 0L })
+        assertTrue(afterReset.lines.flatMap { it.words }.all { w -> !w.isSynced && w.startMs == 0L && w.endMs == 0L })
+        assertEquals("L1W1", afterReset.lines[0].words[0].text)
+        assertEquals("L2W3", afterReset.lines[1].words[2].text)
+
+        assertTrue(engine.undo())
+        assertEquals(4, engine.state.value.syncedWords)
+        assertEquals(1000L, engine.state.value.lines[0].words[0].startMs)
+    }
 }

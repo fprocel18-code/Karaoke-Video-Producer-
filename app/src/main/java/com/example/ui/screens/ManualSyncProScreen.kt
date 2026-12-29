@@ -55,6 +55,7 @@ fun ManualSyncProScreen(
     var showAdjustDialog by remember { mutableStateOf(false) }
     var showCustomDelayDialog by remember { mutableStateOf(false) }
     var showResetMenu by remember { mutableStateOf(false) }
+    var showResetAllConfirm by remember { mutableStateOf(false) }
     var showLivePreviewStage by remember { mutableStateOf(false) }
 
     // High-frequency AudioClock visual sampling during playback/review (timestamps themselves always read AudioClock directly)
@@ -194,6 +195,7 @@ fun ManualSyncProScreen(
                         showResetMenu = showResetMenu,
                         onToggleResetMenu = { showResetMenu = it },
                         onOpenAdjustWord = { showAdjustDialog = true },
+                        onRequestResetAll = { showResetAllConfirm = true },
                         viewModel = viewModel
                     )
                     PrimarySpaceSyncTouchPad(
@@ -209,16 +211,45 @@ fun ManualSyncProScreen(
                 }
             }
         } else {
-            // Compact portrait Android layout: scrollable studio panels above + anchored thumb-zone Touch Sync Pad
+            // Compact portrait Android layout: header + immediately visible auto-scrolling lyrics + timeline + anchored Touch Sync Pad
+            val portraitListState = rememberLazyListState()
+            val gridFirstLineIdx = if (showLivePreviewStage) 3 else 2
+            LaunchedEffect(syncState.cursor.lineIndex, syncState.engineState, syncState.lines.size, showLivePreviewStage) {
+                val lineIdx = syncState.cursor.lineIndex
+                if (lineIdx !in syncState.lines.indices) return@LaunchedEffect
+                if (lineIdx == 0) {
+                    if (syncState.engineState == SyncEngineState.IDLE &&
+                        (portraitListState.firstVisibleItemIndex > 0 || portraitListState.firstVisibleItemScrollOffset > 0)
+                    ) {
+                        runCatching { portraitListState.animateScrollToItem(0) }
+                    }
+                    return@LaunchedEffect
+                }
+                val itemIdx = gridFirstLineIdx + lineIdx
+                val layoutInfo = portraitListState.layoutInfo
+                val viewportEnd = layoutInfo.viewportEndOffset
+                val limit = if (viewportEnd <= 0) Int.MAX_VALUE else (viewportEnd * 0.80f).toInt()
+                val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == itemIdx }
+                val comfortablyVisible = itemInfo != null &&
+                    itemInfo.offset >= 0 &&
+                    (itemInfo.offset + itemInfo.size) <= limit
+                if (!comfortablyVisible) {
+                    runCatching {
+                        portraitListState.animateScrollToItem((itemIdx - 1).coerceAtLeast(gridFirstLineIdx))
+                    }
+                }
+            }
+
             Column(modifier = Modifier.fillMaxSize()) {
                 LazyColumn(
+                    state = portraitListState,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    item {
+                    item(key = "header_console") {
                         SyncProHeaderConsole(
                             syncState = syncState,
                             audioState = audioState,
@@ -230,7 +261,7 @@ fun ManualSyncProScreen(
                         )
                     }
                     if (showLivePreviewStage) {
-                        item {
+                        item(key = "live_preview_stage") {
                             KaraokeStageCanvas(
                                 project = project.copy(lyrics = syncState.lines),
                                 positionMs = effectivePosMs,
@@ -240,7 +271,37 @@ fun ManualSyncProScreen(
                             )
                         }
                     }
-                    item {
+                    item(key = "word_grid_header") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Palabras sincronizables", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                            Text(
+                                text = "Verde: Listo • Blanco: Actual • Gris: Pendiente",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                    }
+                    itemsIndexed(syncState.lines, key = { idx, line -> "sp_line_${line.id}_$idx" }) { lIdx, line ->
+                        SyncLineWordsRow(
+                            lineIndex = lIdx,
+                            line = line,
+                            selectedCursor = syncState.cursor,
+                            isReviewing = syncState.engineState == SyncEngineState.REVIEW,
+                            effectivePosMs = effectivePosMs,
+                            onSelectWord = { l, w ->
+                                viewModel.manualSyncEngine.selectCursor(l, w)
+                                val word = syncState.lines.getOrNull(l)?.words?.getOrNull(w)
+                                if (word != null && word.isSynced) {
+                                    viewModel.audioEngine.seekToMs(word.startMs)
+                                }
+                            }
+                        )
+                    }
+                    item(key = "waveform_timeline") {
                         SyncWaveformTimeline(
                             peaks = uiState.waveformPeaks,
                             lines = syncState.lines,
@@ -256,21 +317,8 @@ fun ManualSyncProScreen(
                             }
                         )
                     }
-                    item {
-                        LyricsWordGridCardEmbedded(
-                            syncState = syncState,
-                            effectivePosMs = effectivePosMs,
-                            onSelectWord = { l, w ->
-                                viewModel.manualSyncEngine.selectCursor(l, w)
-                                val word = syncState.lines.getOrNull(l)?.words?.getOrNull(w)
-                                if (word != null && word.isSynced) {
-                                    viewModel.audioEngine.seekToMs(word.startMs)
-                                }
-                            }
-                        )
-                    }
                     if (syncState.engineState == SyncEngineState.REVIEW) {
-                        item {
+                        item(key = "review_diagnostics") {
                             SyncReviewDiagnosticsCard(
                                 syncState = syncState,
                                 effectivePosMs = effectivePosMs,
@@ -278,7 +326,7 @@ fun ManualSyncProScreen(
                             )
                         }
                     }
-                    item {
+                    item(key = "compensation_mode_card") {
                         SyncCompensationAndModeCard(
                             syncState = syncState,
                             onOpenCustomDelay = { showCustomDelayDialog = true },
@@ -304,6 +352,7 @@ fun ManualSyncProScreen(
                             showResetMenu = showResetMenu,
                             onToggleResetMenu = { showResetMenu = it },
                             onOpenAdjustWord = { showAdjustDialog = true },
+                            onRequestResetAll = { showResetAllConfirm = true },
                             viewModel = viewModel
                         )
                         PrimarySpaceSyncTouchPad(
@@ -344,6 +393,13 @@ fun ManualSyncProScreen(
         } else {
             showAdjustDialog = false
         }
+    }
+
+    if (showResetAllConfirm) {
+        ResetSyncTimestampsDialog(
+            onConfirm = { viewModel.resetAllSyncTimestamps() },
+            onDismiss = { showResetAllConfirm = false }
+        )
     }
 
     if (showCustomDelayDialog) {
@@ -702,50 +758,6 @@ private fun LyricsWordGridPanel(
     }
 }
 
-@Composable
-private fun LyricsWordGridCardEmbedded(
-    syncState: ManualSyncState,
-    effectivePosMs: Long,
-    onSelectWord: (lineIndex: Int, wordIndex: Int) -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = StudioSurfaceVariant,
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, StudioOutline, RoundedCornerShape(14.dp))
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Palabras sincronizables", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                Text(
-                    text = "Verde: Sincronizada • Blanco: Actual • Gris: Pendiente",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
-                )
-            }
-
-            syncState.lines.forEachIndexed { lIdx, line ->
-                SyncLineWordsRow(
-                    lineIndex = lIdx,
-                    line = line,
-                    selectedCursor = syncState.cursor,
-                    isReviewing = syncState.engineState == SyncEngineState.REVIEW,
-                    effectivePosMs = effectivePosMs,
-                    onSelectWord = onSelectWord
-                )
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SyncLineWordsRow(
@@ -954,6 +966,7 @@ private fun SyncRecoveryToolbar(
     showResetMenu: Boolean,
     onToggleResetMenu: (Boolean) -> Unit,
     onOpenAdjustWord: () -> Unit,
+    onRequestResetAll: () -> Unit,
     viewModel: StudioViewModel
 ) {
     FlowRow(
@@ -1035,6 +1048,15 @@ private fun SyncRecoveryToolbar(
                     onClick = {
                         viewModel.manualSyncEngine.resetFromCursorToEnd()
                         onToggleResetMenu(false)
+                    }
+                )
+                HorizontalDivider(color = StudioOutline)
+                DropdownMenuItem(
+                    text = { Text("Borrar todas las marcas (desde cero)", color = StudioCoral) },
+                    modifier = Modifier.testTag("sync_pro_reset_all_timestamps_item"),
+                    onClick = {
+                        onToggleResetMenu(false)
+                        onRequestResetAll()
                     }
                 )
             }

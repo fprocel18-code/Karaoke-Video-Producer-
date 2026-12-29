@@ -891,10 +891,11 @@ class StudioViewModel(
             words[wIdx - 1] = prev.copy(endMs = max(prev.startMs + 80L, nowMs))
         }
         val cur = words[wIdx]
-        words[wIdx] = cur.copy(startMs = nowMs, endMs = max(nowMs + 350L, cur.endMs))
+        words[wIdx] = cur.copy(startMs = nowMs, endMs = max(nowMs + 350L, cur.endMs), isSynced = true)
 
+        val hasEarlierSyncedWord = words.any { it.isSynced && it.startMs > 0L }
         val updatedLine = line.copy(
-            startMs = if (wIdx == 0) nowMs else min(line.startMs, nowMs),
+            startMs = if (wIdx == 0 || !hasEarlierSyncedWord || line.startMs == 0L) nowMs else min(line.startMs, nowMs),
             endMs = max(line.endMs, words.last().endMs),
             words = words
         )
@@ -913,6 +914,36 @@ class StudioViewModel(
         }
 
         updateAndPersistActiveProject { it.copy(lyrics = newLyrics) }
+    }
+
+    fun resetAllSyncTimestamps() {
+        val proj = _activeProject.value ?: return
+        if (proj.lyrics.isEmpty()) return
+
+        _liveSyncLineIndex.value = 0
+        _liveSyncWordIndex.value = 0
+        savedStateHandle[KEY_LIVE_SYNC_LINE] = 0
+        savedStateHandle[KEY_LIVE_SYNC_WORD] = 0
+
+        if (manualSyncEngine.state.value.lines.isNotEmpty()) {
+            manualSyncEngine.resetAllTimestamps()
+            if (proj.globalLyricOffsetMs != 0L) {
+                internalSyncCommit = true
+                updateAndPersistActiveProject { it.copy(globalLyricOffsetMs = 0L) }
+                internalSyncCommit = false
+            }
+        } else {
+            val cleared = proj.lyrics.map { line ->
+                val clearedWords = if (line.words.isNotEmpty()) {
+                    line.words.map { it.copy(startMs = 0L, endMs = 0L, isSynced = false) }
+                } else {
+                    LyricParsers.tokenizeUnsyncedWords(line.text)
+                }
+                line.copy(startMs = 0L, endMs = 0L, words = clearedWords)
+            }
+            updateAndPersistActiveProject { it.copy(lyrics = cleared, globalLyricOffsetMs = 0L) }
+        }
+        showMessage("Marcas de tiempo borradas. Letras listas para empezar desde cero.")
     }
 
     fun updateWordTiming(lineId: String, wordId: String, newText: String, startMs: Long, endMs: Long) {

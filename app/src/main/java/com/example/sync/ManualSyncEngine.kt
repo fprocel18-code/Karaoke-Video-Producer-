@@ -609,6 +609,26 @@ class ManualSyncEngine(
         resetFromSelectedWord(c.lineIndex, c.wordIndex)
     }
 
+    fun resetAllTimestamps() {
+        val cur = _state.value
+        if (cur.lines.isEmpty()) return
+        pushUndoSnapshot()
+        val clearedLines = cur.lines.map { line ->
+            val clearedWords = line.words.map { w ->
+                w.copy(startMs = 0L, endMs = 0L, isSynced = false)
+            }
+            line.copy(startMs = 0L, endMs = 0L, words = clearedWords)
+        }
+        val startCursor = WordCursor(0, 0)
+        commitState(
+            lines = clearedLines,
+            cursor = startCursor,
+            engineState = SyncEngineState.IDLE,
+            holding = false,
+            note = "Marcas de tiempo borradas (empezar desde cero)"
+        )
+    }
+
     // ---- ADJUST CURRENT WORD & WAVEFORM MARKER EDITING ----
 
     fun adjustWordTiming(
