@@ -42,6 +42,22 @@ fun WordByWordSyncTab(
     val lines = project.lyrics
     val selectedLine = lines.getOrNull(uiState.liveSyncLineIndex)
     var editingWord by remember { mutableStateOf<Pair<String, LyricWord>?>(null) }
+    val lineChipsListState = remember { androidx.compose.foundation.lazy.LazyListState() }
+    val wordsListState = remember { androidx.compose.foundation.lazy.LazyListState() }
+
+    LaunchedEffect(uiState.liveSyncLineIndex, lines.size) {
+        if (uiState.liveSyncLineIndex in lines.indices) {
+            runCatching { lineChipsListState.animateScrollToItem(uiState.liveSyncLineIndex) }
+        }
+    }
+    LaunchedEffect(uiState.liveSyncWordIndex, selectedLine?.id) {
+        val wordCount = selectedLine?.let {
+            if (it.words.isNotEmpty()) it.words.size else LyricParsers.splitLineIntoWords(it).size
+        } ?: 0
+        if (uiState.liveSyncWordIndex in 0 until wordCount) {
+            runCatching { wordsListState.animateScrollToItem(uiState.liveSyncWordIndex) }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -98,12 +114,15 @@ fun WordByWordSyncTab(
             }
 
             // Line selector strip
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyRow(
+                state = lineChipsListState,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 itemsIndexed(lines, key = { _, l -> l.id }) { idx, l ->
                     FilterChip(
                         selected = idx == uiState.liveSyncLineIndex,
                         onClick = {
-                            viewModel.setLiveSyncLineIndex(idx)
+                            viewModel.setLiveSyncLineIndex(idx, resetWordIndex = true)
                             viewModel.ensureLineHasWords(l.id)
                             viewModel.audioEngine.seekToMs(l.startMs + project.globalLyricOffsetMs)
                         },
@@ -115,7 +134,6 @@ fun WordByWordSyncTab(
             // Live Word Stamp button
             Button(
                 onClick = {
-                    viewModel.ensureLineHasWords(selectedLine.id)
                     viewModel.stampCurrentWordInLiveMode(selectedLine.id)
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = VividViolet),
@@ -129,6 +147,7 @@ fun WordByWordSyncTab(
 
             // Words list for fine-tuning
             LazyColumn(
+                state = wordsListState,
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {

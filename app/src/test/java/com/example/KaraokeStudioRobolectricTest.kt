@@ -116,4 +116,58 @@ class KaraokeStudioRobolectricTest {
         job.cancel()
         assertEquals(StudioTab.WORDS, restoredTab)
     }
+
+    @Test
+    fun `word-by-word stamping advances sequentially across words and next line without resetting to word zero`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = StudioViewModel(app, SavedStateHandle())
+        var latestState = vm.uiState.value
+        val job = CoroutineScope(Dispatchers.Main.immediate).launch {
+            vm.uiState.collect { latestState = it }
+        }
+        try {
+            vm.createNewProject("No me queda más")
+            val deadline = System.currentTimeMillis() + 3000L
+            while (latestState.activeProject == null && System.currentTimeMillis() < deadline) {
+                ShadowLooper.idleMainLooper()
+                Thread.sleep(20)
+            }
+            vm.setLyricsFromRawText("No me queda más\nQue perderme en un")
+            ShadowLooper.idleMainLooper()
+
+            val proj = latestState.activeProject!!
+            val line0 = proj.lyrics[0]
+            vm.setLiveSyncLineIndex(0, resetWordIndex = true)
+            vm.ensureLineHasWords(line0.id)
+            ShadowLooper.idleMainLooper()
+
+            // Stamp word 0 ("No")
+            vm.stampCurrentWordInLiveMode(line0.id)
+            ShadowLooper.idleMainLooper()
+            assertEquals(1, latestState.liveSyncWordIndex)
+
+            // Even if ensureLineHasWords is called again on the same line, cursor must stay at 1
+            vm.ensureLineHasWords(line0.id)
+            ShadowLooper.idleMainLooper()
+            assertEquals(1, latestState.liveSyncWordIndex)
+
+            // Stamp word 1 ("me") -> advances to word 2 ("queda")
+            vm.stampCurrentWordInLiveMode(line0.id)
+            ShadowLooper.idleMainLooper()
+            assertEquals(2, latestState.liveSyncWordIndex)
+
+            // Stamp word 2 ("queda") -> advances to word 3 ("más")
+            vm.stampCurrentWordInLiveMode(line0.id)
+            ShadowLooper.idleMainLooper()
+            assertEquals(3, latestState.liveSyncWordIndex)
+
+            // Stamp word 3 ("más") -> advances to line 1, word 0
+            vm.stampCurrentWordInLiveMode(line0.id)
+            ShadowLooper.idleMainLooper()
+            assertEquals(1, latestState.liveSyncLineIndex)
+            assertEquals(0, latestState.liveSyncWordIndex)
+        } finally {
+            job.cancel()
+        }
+    }
 }

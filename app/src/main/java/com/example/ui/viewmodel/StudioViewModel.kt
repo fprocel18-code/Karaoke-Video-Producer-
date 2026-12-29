@@ -795,12 +795,17 @@ class StudioViewModel(
         }
     }
 
-    fun setLiveSyncLineIndex(idx: Int) {
+    fun setLiveSyncLineIndex(idx: Int, resetWordIndex: Boolean = false) {
         val count = _activeProject.value?.lyrics?.size ?: 0
         if (count > 0) {
+            val prev = _liveSyncLineIndex.value
             val clamped = idx.coerceIn(0, count - 1)
             _liveSyncLineIndex.value = clamped
             savedStateHandle[KEY_LIVE_SYNC_LINE] = clamped
+            if (resetWordIndex || clamped != prev) {
+                _liveSyncWordIndex.value = 0
+                savedStateHandle[KEY_LIVE_SYNC_WORD] = 0
+            }
         }
     }
 
@@ -840,16 +845,18 @@ class StudioViewModel(
     // ---- WORD-BY-WORD SYNC ----
 
     fun ensureLineHasWords(lineId: String) {
-        updateAndPersistActiveProject { proj ->
-            proj.copy(
-                lyrics = proj.lyrics.map { line ->
+        val proj = _activeProject.value ?: return
+        val target = proj.lyrics.firstOrNull { it.id == lineId } ?: return
+        if (target.words.isNotEmpty()) return
+        updateAndPersistActiveProject { current ->
+            current.copy(
+                lyrics = current.lyrics.map { line ->
                     if (line.id == lineId && line.words.isEmpty()) {
                         line.copy(words = LyricParsers.splitLineIntoWords(line))
                     } else line
                 }
             )
         }
-        _liveSyncWordIndex.value = 0
     }
 
     fun autoDistributeAllWords() {
@@ -864,7 +871,9 @@ class StudioViewModel(
     }
 
     fun setLiveSyncWordIndex(idx: Int) {
-        _liveSyncWordIndex.value = idx.coerceAtLeast(0)
+        val clamped = idx.coerceAtLeast(0)
+        _liveSyncWordIndex.value = clamped
+        savedStateHandle[KEY_LIVE_SYNC_WORD] = clamped
     }
 
     fun stampCurrentWordInLiveMode(lineId: String) {
@@ -873,8 +882,8 @@ class StudioViewModel(
         if (lineIdx < 0) return
         val line = proj.lyrics[lineIdx]
         val words = (if (line.words.isNotEmpty()) line.words else LyricParsers.splitLineIntoWords(line)).toMutableList()
-        val wIdx = _liveSyncWordIndex.value
-        if (wIdx !in words.indices) return
+        if (words.isEmpty()) return
+        val wIdx = _liveSyncWordIndex.value.coerceIn(0, words.lastIndex)
 
         val nowMs = max(0L, audioState.value.positionMs - proj.globalLyricOffsetMs)
         if (wIdx > 0) {
@@ -890,15 +899,20 @@ class StudioViewModel(
             words = words
         )
         val newLyrics = proj.lyrics.toMutableList().apply { set(lineIdx, updatedLine) }
-        updateAndPersistActiveProject { it.copy(lyrics = newLyrics) }
 
         if (wIdx + 1 < words.size) {
-            _liveSyncWordIndex.value = wIdx + 1
+            val nextWordIdx = wIdx + 1
+            _liveSyncWordIndex.value = nextWordIdx
+            savedStateHandle[KEY_LIVE_SYNC_WORD] = nextWordIdx
         } else if (lineIdx + 1 < newLyrics.size) {
-            _liveSyncLineIndex.value = lineIdx + 1
-            savedStateHandle[KEY_LIVE_SYNC_LINE] = lineIdx + 1
+            val nextLineIdx = lineIdx + 1
+            _liveSyncLineIndex.value = nextLineIdx
+            savedStateHandle[KEY_LIVE_SYNC_LINE] = nextLineIdx
             _liveSyncWordIndex.value = 0
+            savedStateHandle[KEY_LIVE_SYNC_WORD] = 0
         }
+
+        updateAndPersistActiveProject { it.copy(lyrics = newLyrics) }
     }
 
     fun updateWordTiming(lineId: String, wordId: String, newText: String, startMs: Long, endMs: Long) {
