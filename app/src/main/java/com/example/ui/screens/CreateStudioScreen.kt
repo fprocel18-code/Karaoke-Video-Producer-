@@ -665,6 +665,7 @@ private fun LyricsSyncEditorTab(
     var showResetTimestampsConfirm by remember { mutableStateOf(false) }
     var newLineText by remember { mutableStateOf("") }
     var editingLine by remember { mutableStateOf<LyricLine?>(null) }
+    var addBelowTarget by remember { mutableStateOf<Pair<Int, LyricLine>?>(null) }
     val linesListState = rememberLazyListState()
 
     val activePlayIdx = remember(project.lyrics, audioState.positionMs, project.globalLyricOffsetMs) {
@@ -868,7 +869,7 @@ private fun LyricsSyncEditorTab(
                             viewModel.audioEngine.seekToMs(line.startMs + project.globalLyricOffsetMs)
                         }
                 ) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -877,34 +878,63 @@ private fun LyricsSyncEditorTab(
                             Text(
                                 text = "#${index + 1}  [${LyricParsers.formatLrcTime(line.startMs)} → ${LyricParsers.formatLrcTime(line.endMs)}]",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isPlayingActive) ElectricCyan else TextSecondary
+                                color = if (isPlayingActive) ElectricCyan else TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
-                            Row {
-                                IconButton(onClick = { viewModel.moveLyricLine(line.id, -1) }) {
-                                    Icon(Icons.Default.ArrowUpward, contentDescription = "Subir línea", modifier = Modifier.size(18.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { addBelowTarget = index to line },
+                                    modifier = Modifier.testTag("lyrics_add_below_btn_$index")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = "Agregar línea debajo",
+                                        tint = ElectricCyan,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
-                                IconButton(onClick = { viewModel.moveLyricLine(line.id, 1) }) {
-                                    Icon(Icons.Default.ArrowDownward, contentDescription = "Bajar línea", modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(onClick = { editingLine = line }) {
-                                    Icon(Icons.Default.Edit, contentDescription = "Editar línea", modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(onClick = { viewModel.splitLyricLine(line.id) }) {
-                                    Icon(Icons.Default.CallSplit, contentDescription = "Dividir línea", modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(onClick = { viewModel.joinWithNextLine(line.id) }) {
-                                    Icon(Icons.Default.MergeType, contentDescription = "Unir con siguiente", modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(onClick = { viewModel.deleteLyricLine(line.id) }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Eliminar línea", tint = StudioCoral, modifier = Modifier.size(18.dp))
+                                IconButton(
+                                    onClick = { viewModel.deleteLyricLine(line.id) },
+                                    modifier = Modifier.testTag("lyrics_delete_line_btn_$index")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "Eliminar línea",
+                                        tint = StudioCoral,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
                             }
                         }
                         Text(
                             text = line.text,
                             style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = if (isPlayingActive) FontWeight.Bold else FontWeight.Normal
+                            fontWeight = if (isPlayingActive) FontWeight.Bold else FontWeight.Normal,
+                            modifier = Modifier.padding(end = 6.dp)
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Start,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = { viewModel.moveLyricLine(line.id, -1) }) {
+                                Icon(Icons.Default.ArrowUpward, contentDescription = "Subir línea", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { viewModel.moveLyricLine(line.id, 1) }) {
+                                Icon(Icons.Default.ArrowDownward, contentDescription = "Bajar línea", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { editingLine = line }) {
+                                Icon(Icons.Default.Edit, contentDescription = "Editar línea", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { viewModel.splitLyricLine(line.id) }) {
+                                Icon(Icons.Default.CallSplit, contentDescription = "Dividir línea", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { viewModel.joinWithNextLine(line.id) }) {
+                                Icon(Icons.Default.MergeType, contentDescription = "Unir con siguiente", modifier = Modifier.size(18.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -950,6 +980,18 @@ private fun LyricsSyncEditorTab(
                 }
             }
         }
+    }
+
+    addBelowTarget?.let { (lineIdx, refLine) ->
+        AddLineBelowDialog(
+            lineNumber = lineIdx + 1,
+            referenceText = refLine.text,
+            onConfirm = { newText ->
+                viewModel.insertLyricLineAfter(refLine.id, newText)
+                addBelowTarget = null
+            },
+            onDismiss = { addBelowTarget = null }
+        )
     }
 
     if (showResetTimestampsConfirm) {

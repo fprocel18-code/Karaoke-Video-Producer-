@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.ProjectJsonSerializer
@@ -340,5 +341,96 @@ class ManualSyncProRobolectricTest {
             composeTestRule.onNodeWithTag("export_mp4_priority_card").assertIsDisplayed()
             composeTestRule.onNodeWithTag("export_save_mp4_video").assertIsDisplayed()
         }
+    }
+
+    @Test
+    fun `Letra and Sync Pro show visible add-below and delete buttons on each line card`() {
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("home_new_project").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodesWithTag("studio_tab_sync_pro").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        val act = composeTestRule.activity
+        val vm = androidx.lifecycle.ViewModelProvider(act)[StudioViewModel::class.java]
+        composeTestRule.runOnUiThread {
+            vm.setLyricsFromRawText("[00:10.00]Primera linea\n[00:15.00]Tercera linea")
+            vm.setStudioTab(StudioTab.LYRICS)
+        }
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodesWithTag("lyrics_delete_line_btn_0").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Letra: both buttons visible and functional
+        composeTestRule.onNodeWithTag("lyrics_add_below_btn_0").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("lyrics_delete_line_btn_0").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("lyrics_add_below_btn_0").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodesWithTag("add_line_below_input").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("add_line_below_input").performTextInput("Segunda linea")
+        composeTestRule.onNodeWithTag("confirm_add_line_below_btn").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            vm.uiState.value.activeProject?.lyrics?.size == 3
+        }
+
+        val afterLyricsInsert = vm.uiState.value.activeProject?.lyrics.orEmpty()
+        assertEquals(3, afterLyricsInsert.size)
+        assertEquals("Segunda linea", afterLyricsInsert[1].text)
+
+        composeTestRule.onNodeWithTag("lyrics_delete_line_btn_1").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            vm.uiState.value.activeProject?.lyrics?.size == 2
+        }
+        assertEquals(2, vm.uiState.value.activeProject?.lyrics?.size)
+
+        // Sync Pro: both buttons visible and functional
+        composeTestRule.runOnUiThread { vm.setStudioTab(StudioTab.SYNC_PRO) }
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodesWithTag("sync_pro_delete_line_btn_0").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("sync_pro_add_below_btn_0").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("sync_pro_delete_line_btn_0").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("sync_pro_add_below_btn_0").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodesWithTag("add_line_below_input").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("add_line_below_input").performTextInput("Linea extra sync")
+        composeTestRule.onNodeWithTag("confirm_add_line_below_btn").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            vm.manualSyncState.value.lines.size == 3
+        }
+
+        val afterSyncInsert = vm.manualSyncState.value.lines
+        assertEquals(3, afterSyncInsert.size)
+        assertEquals("Linea extra sync", afterSyncInsert[1].text)
+        assertEquals(3, afterSyncInsert[1].words.size)
+
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodesWithTag("add_line_below_input").fetchSemanticsNodes().isEmpty()
+        }
+        composeTestRule.onNodeWithTag("sync_pro_portrait_list").performScrollToIndex(3)
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodesWithTag("sync_pro_delete_line_btn_1").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("sync_pro_delete_line_btn_1").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            vm.manualSyncState.value.lines.size == 2
+        }
+        assertEquals(2, vm.manualSyncState.value.lines.size)
+        assertEquals("Primera linea", vm.manualSyncState.value.lines[0].text)
+        assertEquals("Tercera linea", vm.manualSyncState.value.lines[1].text)
     }
 }

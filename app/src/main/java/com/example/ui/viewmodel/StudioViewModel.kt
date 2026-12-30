@@ -730,6 +730,47 @@ class StudioViewModel(
         }
     }
 
+    fun insertLyricLineAfter(afterLineId: String, text: String) {
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) return
+        val proj = _activeProject.value ?: return
+        val list = proj.lyrics.toMutableList()
+        val idx = list.indexOfFirst { it.id == afterLineId }
+        if (idx < 0) return
+
+        val currentLine = list[idx]
+        val nextLine = list.getOrNull(idx + 1)
+        val (newStart, newEnd) = when {
+            currentLine.startMs == 0L && currentLine.endMs == 0L -> 0L to 0L
+            nextLine != null && nextLine.startMs > currentLine.endMs + 400L -> {
+                currentLine.endMs to min(currentLine.endMs + 3000L, nextLine.startMs)
+            }
+            else -> currentLine.endMs to (currentLine.endMs + 3000L)
+        }
+        val inserted = LyricLine(
+            text = cleanText,
+            startMs = newStart,
+            endMs = newEnd,
+            words = LyricParsers.tokenizeUnsyncedWords(cleanText)
+        )
+        list.add(idx + 1, inserted)
+
+        // Move cursor to the newly inserted line if we were positioned on it, or shift if above cursor
+        val curLineIdx = _liveSyncLineIndex.value
+        val curWordIdx = _liveSyncWordIndex.value
+        val (nextCursorLine, nextCursorWord) = when {
+            idx < curLineIdx -> (curLineIdx + 1) to curWordIdx
+            else -> curLineIdx to curWordIdx
+        }
+        _liveSyncLineIndex.value = nextCursorLine.coerceIn(0, list.lastIndex)
+        _liveSyncWordIndex.value = nextCursorWord
+        savedStateHandle[KEY_LIVE_SYNC_LINE] = _liveSyncLineIndex.value
+        savedStateHandle[KEY_LIVE_SYNC_WORD] = _liveSyncWordIndex.value
+
+        updateAndPersistActiveProject { it.copy(lyrics = list) }
+        showMessage("Línea añadida debajo de #${idx + 1}")
+    }
+
     fun updateLyricLine(lineId: String, newText: String, startMs: Long, endMs: Long) {
         updateAndPersistActiveProject { proj ->
             val updated = proj.lyrics.map { line ->
@@ -745,9 +786,26 @@ class StudioViewModel(
     }
 
     fun deleteLyricLine(lineId: String) {
-        updateAndPersistActiveProject { proj ->
-            proj.copy(lyrics = proj.lyrics.filterNot { it.id == lineId })
+        val proj = _activeProject.value ?: return
+        val idx = proj.lyrics.indexOfFirst { it.id == lineId }
+        if (idx < 0) return
+        val remaining = proj.lyrics.filterNot { it.id == lineId }
+
+        val curLineIdx = _liveSyncLineIndex.value
+        val nextLineIdx = when {
+            remaining.isEmpty() -> 0
+            idx < curLineIdx -> (curLineIdx - 1).coerceIn(0, remaining.lastIndex)
+            idx == curLineIdx -> curLineIdx.coerceIn(0, remaining.lastIndex)
+            else -> curLineIdx.coerceIn(0, remaining.lastIndex)
         }
+        val nextWordIdx = if (idx == curLineIdx || remaining.isEmpty()) 0 else _liveSyncWordIndex.value
+        _liveSyncLineIndex.value = nextLineIdx
+        _liveSyncWordIndex.value = nextWordIdx
+        savedStateHandle[KEY_LIVE_SYNC_LINE] = nextLineIdx
+        savedStateHandle[KEY_LIVE_SYNC_WORD] = nextWordIdx
+
+        updateAndPersistActiveProject { it.copy(lyrics = remaining) }
+        showMessage("Línea #${idx + 1} eliminada")
     }
 
     fun splitLyricLine(lineId: String) {

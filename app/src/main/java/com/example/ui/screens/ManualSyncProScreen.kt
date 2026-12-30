@@ -64,6 +64,7 @@ fun ManualSyncProScreen(
     var showResetAllConfirm by remember { mutableStateOf(false) }
     var showLivePreviewStage by remember { mutableStateOf(false) }
     var showToolsAccordion by rememberSaveable { mutableStateOf(false) }
+    var addBelowTarget by remember { mutableStateOf<Pair<Int, LyricLine>?>(null) }
 
     // High-frequency AudioClock visual sampling during playback/review (timestamps themselves always read AudioClock directly)
     var liveClockMs by remember(audioState.positionMs) { mutableLongStateOf(audioState.positionMs) }
@@ -195,6 +196,8 @@ fun ManualSyncProScreen(
                                 viewModel.audioEngine.seekToMs(word.startMs)
                             }
                         },
+                        onAddLineBelow = { l, line -> addBelowTarget = l to line },
+                        onDeleteLine = { line -> viewModel.deleteLyricLine(line.id) },
                         modifier = Modifier.weight(1f)
                     )
                     SyncToolsAccordion(
@@ -258,7 +261,8 @@ fun ManualSyncProScreen(
                     state = portraitListState,
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .testTag("sync_pro_portrait_list"),
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -311,7 +315,9 @@ fun ManualSyncProScreen(
                                 if (word != null && word.isSynced) {
                                     viewModel.audioEngine.seekToMs(word.startMs)
                                 }
-                            }
+                            },
+                            onAddLineBelow = { l, targetLine -> addBelowTarget = l to targetLine },
+                            onDeleteLine = { targetLine -> viewModel.deleteLyricLine(targetLine.id) }
                         )
                     }
                     item(key = "waveform_timeline") {
@@ -412,6 +418,18 @@ fun ManualSyncProScreen(
         } else {
             showAdjustDialog = false
         }
+    }
+
+    addBelowTarget?.let { (lineIdx, refLine) ->
+        AddLineBelowDialog(
+            lineNumber = lineIdx + 1,
+            referenceText = refLine.text,
+            onConfirm = { newText ->
+                viewModel.insertLyricLineAfter(refLine.id, newText)
+                addBelowTarget = null
+            },
+            onDismiss = { addBelowTarget = null }
+        )
     }
 
     if (showResetAllConfirm) {
@@ -741,6 +759,8 @@ private fun LyricsWordGridPanel(
     syncState: ManualSyncState,
     effectivePosMs: Long,
     onSelectWord: (lineIndex: Int, wordIndex: Int) -> Unit,
+    onAddLineBelow: (lineIndex: Int, line: LyricLine) -> Unit,
+    onDeleteLine: (line: LyricLine) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -770,7 +790,9 @@ private fun LyricsWordGridPanel(
                     selectedCursor = syncState.cursor,
                     isReviewing = syncState.engineState == SyncEngineState.REVIEW,
                     effectivePosMs = effectivePosMs,
-                    onSelectWord = onSelectWord
+                    onSelectWord = onSelectWord,
+                    onAddLineBelow = onAddLineBelow,
+                    onDeleteLine = onDeleteLine
                 )
             }
         }
@@ -785,7 +807,9 @@ private fun SyncLineWordsRow(
     selectedCursor: WordCursor,
     isReviewing: Boolean,
     effectivePosMs: Long,
-    onSelectWord: (lineIndex: Int, wordIndex: Int) -> Unit
+    onSelectWord: (lineIndex: Int, wordIndex: Int) -> Unit,
+    onAddLineBelow: (lineIndex: Int, line: LyricLine) -> Unit,
+    onDeleteLine: (line: LyricLine) -> Unit
 ) {
     val isCurrentLine = lineIndex == selectedCursor.lineIndex
     Column(
@@ -798,14 +822,47 @@ private fun SyncLineWordsRow(
                 color = if (isCurrentLine) VividViolet else StudioOutline,
                 shape = RoundedCornerShape(10.dp)
             )
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(start = 8.dp, end = 2.dp, top = 2.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Text(
-            text = "#${lineIndex + 1} [${LyricParsers.formatLrcTime(line.startMs)} → ${LyricParsers.formatLrcTime(line.endMs)}]",
-            style = MaterialTheme.typography.labelSmall,
-            color = if (isCurrentLine) ElectricCyan else TextMuted
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "#${lineIndex + 1} [${LyricParsers.formatLrcTime(line.startMs)} → ${LyricParsers.formatLrcTime(line.endMs)}]",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isCurrentLine) ElectricCyan else TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = { onAddLineBelow(lineIndex, line) },
+                    modifier = Modifier.testTag("sync_pro_add_below_btn_$lineIndex")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Agregar línea debajo",
+                        tint = ElectricCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { onDeleteLine(line) },
+                    modifier = Modifier.testTag("sync_pro_delete_line_btn_$lineIndex")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "Eliminar línea",
+                        tint = StudioCoral,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
 
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1308,6 +1365,67 @@ private fun PrimarySpaceSyncTouchPad(
                     tint = if (canCloseMark) Color.White else TextMuted,
                     modifier = Modifier.size(24.dp)
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AddLineBelowDialog(
+    lineNumber: Int,
+    referenceText: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var lineText by remember { mutableStateOf("") }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = StudioSurface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Agregar línea debajo de #$lineNumber",
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary
+            )
+            Text(
+                text = "Después de: \"$referenceText\"",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            OutlinedTextField(
+                value = lineText,
+                onValueChange = { lineText = it },
+                placeholder = { Text("Escribe la nueva línea de letra...") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("add_line_below_input")
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text("Cancelar")
+                }
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = { onConfirm(lineText) },
+                    enabled = lineText.isNotBlank(),
+                    modifier = Modifier.testTag("confirm_add_line_below_btn")
+                ) {
+                    Text("Agregar")
+                }
             }
         }
     }
